@@ -999,6 +999,12 @@ The `resize2fs` in the mount script is belt-and-braces only.
   `outbound` probes with `curl -4` (the VM also has NAT66 IPv6 on lima0, which hid an IPv4-only outage in
   testing; ping is useless — macOS drops ICMP to `192.168.64.1` even when healthy). `--fix` adds
   `default via <eth0 gw> dev eth0 metric 50`; `marina down && marina up` restores lima0.
+- **A VM nobody stopped is down because its hostagent crashed.** The VM runs inside the hostagent
+  process, so a Go runtime crash there kills it with no guest shutdown and no macOS crash report.
+  Seen 2026-12-02/03: SIGTRAP in macOS `res_ninit`, called by gvisor-tap-vsock's DNS handler
+  (`LookupCNAME`) while answering a guest query. Lima truncates `ha.stderr.log` on start, so
+  `vm.RotateHostagentLogs` keeps the previous run as `ha.stderr.log.1` and `up` warns when it ended
+  in a crash (`vm.HostagentCrash`); `doctor` names the crash while the VM is still stopped.
 - `podSubnet: 10.1<num>.0.0/16` overlaps with `serviceSubnet: 10.<num+10>.0.0/16` for num≥10. In practice keep num 1–9 per VM.
 - The vzNAT subnet is macOS-assigned and not configurable; do not overlap `kindBridgeCIDR` with it (the macOS-assigned range is typically `192.168.64.x` but may vary).
 - `DOCKER_HOST` env var overrides the active Docker context — use one mechanism or the other, not both.

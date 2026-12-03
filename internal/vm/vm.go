@@ -54,6 +54,17 @@ func (m *Manager) EnsureRunning(ctx context.Context, cfg *config.Config, showLog
 
 	slog.Info("Starting Lima instance", "name", m.name, "status", inst.Status)
 
+	// Lima truncates the hostagent logs on start. Keep the previous run's, and
+	// say so when it ended in a crash: that is the only record of why a VM that
+	// nobody stopped is down.
+	if err := RotateHostagentLogs(inst.Dir); err != nil {
+		slog.Warn("Could not keep the previous hostagent logs", "err", err)
+	}
+	prevLog := filepath.Join(inst.Dir, "ha.stderr.log"+PreviousLogSuffix)
+	if crash := HostagentCrash(prevLog); crash != "" {
+		slog.Warn("The VM's previous run ended in a hostagent crash", "crash", crash, "log", prevLog)
+	}
+
 	logCtx, cancelLogs := context.WithCancel(ctx)
 	defer cancelLogs()
 	if showLogs {

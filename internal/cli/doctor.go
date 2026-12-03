@@ -173,9 +173,16 @@ func diagnose(ctx context.Context) (*doctorReport, *doctorEnv, error) {
 			Fix:     fmt.Sprintf("marina up -c %s", configFile),
 		})
 	case inst.Status != limatype.StatusRunning:
+		msg := fmt.Sprintf("VM %q is %s (expected Running)", cfg.VM.Name, inst.Status)
+		// A VM nobody stopped is down because its hostagent died; the trace is
+		// in ha.stderr.log until the next start rotates it to ha.stderr.log.1.
+		haLog := filepath.Join(inst.Dir, "ha.stderr.log")
+		if crash := vm.HostagentCrash(haLog); crash != "" {
+			msg += fmt.Sprintf("; its hostagent crashed: %s (see %s)", crash, haLog)
+		}
 		rep.Checks = append(rep.Checks, doctorCheck{
 			ID: checkIDVM, Status: checkFail,
-			Message: fmt.Sprintf("VM %q is %s (expected Running)", cfg.VM.Name, inst.Status),
+			Message: msg,
 			Fix:     fmt.Sprintf("marina up -c %s", configFile),
 		})
 	default:

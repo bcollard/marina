@@ -171,7 +171,7 @@ Public images pull transparently through the built-in pull-through mirrors (dock
 ## Troubleshooting
 
 ```bash
-marina doctor              # Diagnose route, iptables, VPN conflicts, hostagent collisions, etc.
+marina doctor              # Diagnose route, iptables, VPN conflicts, hostagent collisions, why a stopped VM went down, etc.
 marina doctor --fix        # Apply what marina can repair (route, iptables, IP forwarding, VM internet access).
 marina doctor -o json      # Machine-readable checks: stable id, status, fixable.
 marina status              # VM state, clusters, route, iptables snapshot.
