@@ -166,6 +166,7 @@ internal/cli/cluster.go              `marina cluster` subcommands (create/delete
 internal/cli/kubeconfig.go           `marina kubeconfig` (path/env/merge/remove/use) — kubeconfig helpers; `use` merges + kubectl use-context
 internal/cli/cluster_apply.go        `marina cluster apply -f`/`delete -f` — Fleet manifest: dependsOn DAG scheduler, maxParallel, skip-existing, serialized kubeconfig merge, per-cluster overrides
 internal/cli/fleet.go                `marina fleet` subcommands (list/describe/create/delete/label) — fleet membership tracked by the marina.run/fleet node label, not the manifest; describe curates infra labels in text, full set in json/yaml
+internal/cli/guestdns.go             reconcileGuestDNS (up) — networkd drop-in keeping eth0 out of the guest's DNS; host.docker.internal in /etc/hosts
 internal/cli/registry.go             `marina registry clean-cache`
 internal/cli/fleetzone.go            fleet zones: checkZoneNames/checkClusterNameFree (fleet ≠ cluster name), installFleetCA, joinFleetZone (adopt), leaveFleetZone (delete: owner-scoped purge; last member removes zone + CA)
 internal/cli/ca.go                   `marina ca status|cert|attach|secret|trust|untrust`; reconcileLocalCA (up), localCAForCluster/installLocalCA (create), removeLocalCA (delete/destroy)
@@ -524,6 +525,35 @@ Global flags (all commands): `-c config.yaml`, `--debug`, `--lima-log-level <lev
 **Logging:** marina's own logs use `log/slog`; Lima's library logs use `logrus`. By default marina raises logrus to `error` so only marina logs (and genuine Lima errors) show — the noisy `INFO[…]`/`WARN[…]` Lima lines are hidden. `--debug` surfaces Lima at `info` (and marina at debug); `--lima-log-level trace|debug|info|warn|error|off` overrides explicitly (`off`→panic-only). Set in `root.go` `PersistentPreRunE` (`resolveLimaLogLevel`). The `hostagent` subcommand re-sets logrus to debug/JSON in `initHostagentLogrus`, so quieting the parent never affects VM readiness detection.
 
 ---
+
+## Guest DNS stays off the hostagent
+
+On vz, Lima's user-mode network (eth0, 192.168.5.0/24) is gvisor-tap-vsock running
+**inside the hostagent process**. Its DNS server (the eth0 gateway, 192.168.5.2)
+resolves every query with the macOS libc resolver (`net.Resolver{PreferGo: false}`).
+systemd-resolved sends each query to every link with a DNS server, and Docker's
+embedded DNS forwards to the resolved stub, so every guest and kind-node lookup went
+through it. A SIGTRAP inside `res_ninit` on that path crashed the hostagent, and the
+VM with it (2026-12-02, 2026-12-03).
+
+`reconcileGuestDNS` (every `up`) installs
+`/etc/systemd/network/10-netplan-eth0.network.d/marina-dns.conf` (`DNS=`, `Domains=`,
+`DNSDefaultRoute=false`, DHCP `UseDNS/UseDomains=false`), so lima0's DHCP-provided
+server, the vzNAT gateway where mDNSResponder answers, is the only one left.
+Verified on a throwaway VM: 0 queries to 192.168.5.2 afterwards; pulls, container and
+pod DNS work; it survives a reboot; a second `up` is a no-op.
+
+- **No Lima setting does this.** `hostResolver.enabled: false` changes nothing on vz;
+  `dns:` adds servers but gvisor's DHCP keeps advertising 192.168.5.2, and gvisor's
+  DNS server cannot be turned off.
+- **Not `GODEBUG=netdns=go` either.** It would bypass libc, but Go's resolver ignores
+  `/etc/resolver` and VPN split DNS. The vzNAT gateway honours them (verified: a
+  `demo.internal` query from the guest went to the zone's server).
+- **`host.docker.internal`** (marina's `hostResolver.hosts`) was served only by
+  gvisor's DNS; the script pins it in `/etc/hosts` with the `host.lima.internal`
+  address. Lima's boot script rewrites only its own line.
+- **`doctor --fix` for `outbound`** re-enables eth0 DNS at runtime with the eth0
+  fallback route, for when lima0 stops working.
 
 ## Local DNS (`network.dns`)
 
@@ -1005,6 +1035,7 @@ The `resize2fs` in the mount script is belt-and-braces only.
   (`LookupCNAME`) while answering a guest query. Lima truncates `ha.stderr.log` on start, so
   `vm.RotateHostagentLogs` keeps the previous run as `ha.stderr.log.1` and `up` warns when it ended
   in a crash (`vm.HostagentCrash`); `doctor` names the crash while the VM is still stopped.
+  The DNS path is closed since: see "Guest DNS stays off the hostagent".
 - `podSubnet: 10.1<num>.0.0/16` overlaps with `serviceSubnet: 10.<num+10>.0.0/16` for num≥10. In practice keep num 1–9 per VM.
 - The vzNAT subnet is macOS-assigned and not configurable; do not overlap `kindBridgeCIDR` with it (the macOS-assigned range is typically `192.168.64.x` but may vary).
 - `DOCKER_HOST` env var overrides the active Docker context — use one mechanism or the other, not both.
