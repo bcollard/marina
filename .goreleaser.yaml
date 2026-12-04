@@ -74,14 +74,10 @@ homebrew_casks:
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     homepage: https://marina.run
     description: Lima-based macOS VZ VM + multi-kind cluster manager
-    # Transition alias for scripts written against klimax (marina before v0.3):
-    # `klimax …` keeps working and runs marina. Drop it in a later release.
-    custom_block: |
-      binary "marina", target: "klimax"
     caveats: |
       Coming from klimax? Run `marina migrate` once: it moves ~/.klimax (config,
-      registry cache) over and deletes the old VM. `klimax` stays available as an
-      alias of `marina` for now.
+      registry cache) over and deletes the old VM. The `klimax` command is gone:
+      scripts that call it need `marina` instead.
 
       marina bakes a specific kind CLI and default Kubernetes node image into the
       VM at creation time. Upgrading the marina binary does NOT re-provision an

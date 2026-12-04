@@ -114,7 +114,7 @@ brew install --cask marina
 marina was called **klimax** before v0.3. Moving over is one command:
 
 ```sh
-brew update && brew upgrade --cask klimax   # installs marina; `klimax` stays as an alias for now
+brew update && brew upgrade --cask klimax   # installs marina (the `klimax` command is gone)
 marina migrate                              # deletes the klimax VM, moves the config and registry cache
 marina up
 ```

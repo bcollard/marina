@@ -23,16 +23,13 @@ rename is a clean break, not a compatibility layer — see `internal/cli/migrate
 - `marina up` refuses to run while an unmigrated `~/.klimax` exists (two VMs on
   one kind CIDR would fight over the host route).
 - `/etc/resolver` cleanup also removes files carrying the old `# Managed by klimax` marker.
-- The cask installs `klimax` as an alias of `marina` (goreleaser `custom_block`)
-  so existing scripts keep working — drop it in a later release.
+- The cask installed `klimax` as an alias of `marina` until v0.3.14.
 - Historical notes below that cite a version (e.g. "until v0.1.62") refer to
   klimax releases; the text was renamed wholesale.
 
-Release-time steps outside this repo (not done by code): rename the GitHub repos
-(`klimax` → `marina`, `homebrew-klimax` → `homebrew-marina`, `klimax-website`,
-`klimax-ui`); add `cask_renames.json` `{"klimax": "marina"}` to the tap so
-`brew upgrade` moves users over; add the new website repo to the GCS WIF
-binding **before** renaming it; buy `marina.run`; re-export the draw.io diagrams (still labelled klimax).
+The repo renames, the tap's `cask_renames.json` (`{"klimax": "marina"}`, which keeps
+`brew upgrade --cask klimax` working), the GCS WIF binding and the `marina.run`
+domain were done at release time (2026-09-28).
 
 ---
 
