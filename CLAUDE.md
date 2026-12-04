@@ -168,6 +168,8 @@ internal/cli/cluster_apply.go        `marina cluster apply -f`/`delete -f` — F
 internal/cli/fleet.go                `marina fleet` subcommands (list/describe/create/delete/label) — fleet membership tracked by the marina.run/fleet node label, not the manifest; describe curates infra labels in text, full set in json/yaml
 internal/cli/guestdns.go             reconcileGuestDNS (up) — networkd drop-in keeping eth0 out of the guest's DNS; host.docker.internal in /etc/hosts
 internal/cli/registry.go             `marina registry clean-cache`
+internal/cli/image.go                `marina image amd64` — amd64-only images on arm64 nodes (re-declared as arm64, then `kind load`)
+internal/kind/amd64.go               ValidateImageRef, Platforms, RedeclareAmd64 (BuildKit `FROM --platform=linux/amd64` built for linux/arm64), LoadImage
 internal/cli/fleetzone.go            fleet zones: checkZoneNames/checkClusterNameFree (fleet ≠ cluster name), installFleetCA, joinFleetZone (adopt), leaveFleetZone (delete: owner-scoped purge; last member removes zone + CA)
 internal/cli/ca.go                   `marina ca status|cert|attach|secret|trust|untrust`; reconcileLocalCA (up), localCAForCluster/installLocalCA (create), removeLocalCA (delete/destroy)
 internal/cli/dns.go                  `marina dns list|attach`; helpers wired into up/create/delete (withLocalDNSForward, installLocalDNS, deleteCluster)
@@ -501,6 +503,11 @@ marina fleet delete -f <file>          Delete the clusters listed in a Fleet man
 marina fleet label <name> -l key=value Apply node labels to every cluster in the fleet (key- to remove)
 
 marina registry clean-cache            Stop mirror containers + delete cache dirs; run 'marina up' to restart
+
+marina image amd64 <image>...          Run amd64-only images on the arm64 nodes through Rosetta: pull the amd64 variant,
+                                       declare it arm64 under the same tag, `kind load` it. Needs vm.rosetta (VM-level).
+  --cluster <name> | -l <sel> | --all  Target clusters (default: the only cluster, if exactly one)
+  --force                              Also re-declare images that have an arm64 variant (skipped by default)
 
 marina dns list [-o text|json|yaml]    List names published in the local DNS zone (A records only; TXT ownership records hidden)
 marina dns attach <cluster>...         Install ExternalDNS + the CoreDNS forward on existing clusters (restarts their CoreDNS)
@@ -1011,6 +1018,30 @@ The `resize2fs` in the mount script is belt-and-braces only.
 - All kubeconfigs are written atomically with `0600` permissions.
 
 ---
+
+## amd64-only images (`marina image amd64`)
+
+Validated on the live VM on 2026-08-07, before the command existed:
+
+- **Emulated amd64 kind nodes do not work.** A mixed cluster builds, the amd64
+  worker reports `kubernetes.io/arch=amd64`, but it never gets Ready: containerd
+  probes seccomp with `prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, NULL)` expecting
+  EFAULT; under Rosetta it gets EINVAL and reports seccomp unsupported. kubelet
+  always asks for a `RuntimeDefault` sandbox, so only pods with a privileged
+  container start (no CNI). containerd's CRI platform is hardcoded; not configurable.
+- **Declaring the image arm64 works.** Nodes stay native; the amd64 image's config
+  says `arm64`, kubelet/containerd accept it, and Rosetta runs it (Lima registers
+  binfmt with the `F` flag, so it reaches nested namespaces). seccomp stays on: runc
+  builds an aarch64 filter, and Rosetta's syscalls are aarch64.
+- marina does it with a BuildKit build of `FROM --platform=linux/amd64 <ref>` for
+  `--platform linux/arm64` (no RUN, nothing executes), `--pull` (a plain
+  `docker pull --platform` is a no-op when the tag already exists locally),
+  `--provenance=false --sbom=false` (an attestation turns the result into an index),
+  then checks `docker image inspect` reports `arm64` before `kind load`.
+- It runs as the `lima` user (`guest.Run`) so a `docker login` made in the VM covers
+  private registries.
+- Rosetta's memory overhead: Kong Mesh's `kuma-init` at a 50M limit was OOMKilled;
+  256Mi worked. Rosetta has no AVX/AVX2, and x86 eBPF objects will not load.
 
 ## Known caveats
 

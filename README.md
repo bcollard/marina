@@ -600,6 +600,29 @@ optionally set `dependsOn` (ordering), `num`, `nodeVersion`, `region`/`zone`,
 marina registry clean-cache   # remove all mirror cache dirs + containers; run 'marina up' to restart
 ```
 
+### amd64-only images
+
+The kind nodes are arm64. An image published only for amd64 fails to pull
+(`no match for platform`). With Rosetta in the VM (`vm.rosetta: true`, set before
+the VM is created), marina can run it anyway:
+
+```sh
+marina image amd64 docker.io/org/legacy-tool:1.4 --cluster dev   # or -l <selector>, --all
+```
+
+It pulls the amd64 variant, declares it as arm64 under the same tag, and loads it
+into the nodes; Rosetta runs the x86-64 binaries. The nodes stay native: emulated
+amd64 nodes do not work (containerd under Rosetta reports seccomp as unsupported,
+so no regular pod starts). For the pods to use the loaded image:
+
+- `imagePullPolicy` must not be `Always`, the default for `:latest` and untagged images;
+- the reference must be a tag, not a digest;
+- nodes report `kubernetes.io/arch=arm64`, so remove any amd64 `nodeSelector`;
+- Rosetta adds memory overhead: a tight memory limit may need raising.
+
+Images with an arm64 variant are skipped (`--force` overrides). Private images need
+a `docker login` inside the VM (`marina shell docker login <registry>`).
+
 Mirror cache data is stored at `~/.marina/registry-cache/<mirror-name>/` by default (`cacheStorage: "host"`), virtiofs-mounted into the VM and bind-mounted into each registry container. Blobs survive `marina down`/`up` cycles and even `marina destroy`.
 
 The mirrors trust the VM's CA bundle, not the one in the `registry:2` image (Alpine 3.18, end-of-life), so a `ca-certificates` update in the VM — such as a distrusted root — reaches them on the next VM restart.

@@ -140,6 +140,8 @@ marina shell kind load docker-image myapp:test --name <cluster>
 
 Public images pull transparently through the built-in pull-through mirrors (docker.io, quay.io, gcr.io, us-docker.pkg.dev, us-central1-docker.pkg.dev) — no extra steps.
 
+**amd64-only images** (pods stuck in `ErrImagePull` with `no match for platform`, or `exec format error`): the nodes are arm64. `marina image amd64 <image>:<tag> --cluster <name>` (or `-l <selector>`, `--all`) pulls the amd64 variant, declares it arm64 under the same tag and loads it into the nodes; Rosetta runs it. Needs `vm.rosetta: true` from VM creation. Then pin `imagePullPolicy: IfNotPresent` (a `:latest` or untagged image defaults to `Always` and re-pulls the amd64 image), drop any `kubernetes.io/arch: amd64` nodeSelector, and raise tight memory limits (Rosetta adds overhead). Digest-pinned references cannot be used.
+
 ## What marina sets up for you on each cluster
 
 - **MetalLB** installed automatically with IPAddressPool `172.30.<num>.1-7` and `172.30.<num>.16-254`, plus L2Advertisement. **LoadBalancer Services get real IPs out of the box** — no extra setup.
