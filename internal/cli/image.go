@@ -90,6 +90,7 @@ func runImageAmd64(ctx context.Context, refs, clusters []string, selector string
 		return err
 	}
 
+	loaded := 0
 	for _, ref := range refs {
 		platforms, err := kind.Platforms(ctx, g, ref)
 		if err != nil {
@@ -117,6 +118,10 @@ func runImageAmd64(ctx context.Context, refs, clusters []string, selector string
 			}
 		}
 		fmt.Printf("✓ %s\n", ref)
+		loaded++
+	}
+	if loaded == 0 {
+		return nil
 	}
 	if len(targets) == 0 {
 		fmt.Println("No cluster targeted: the images are in the VM's Docker image store only.")
