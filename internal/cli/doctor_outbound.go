@@ -100,7 +100,7 @@ func outboundCheck(p outboundProbe) doctorCheck {
 			Detail: "macOS stopped forwarding the VM's traffic on its vzNAT bridge. This usually follows a " +
 				"Wi-Fi or VPN change, or sleep, while the VM runs; host firewall or EDR software filtering " +
 				"the bridge does the same. docker pull, docker login and the registry mirrors all fail.",
-			Fix:     restart + "   (--fix adds a default route via eth0 instead; it lasts until the next restart)",
+			Fix:     restart + "   (--fix routes traffic and DNS via eth0 instead; it lasts until the next restart)",
 			Fixable: true}
 	default:
 		return doctorCheck{ID: checkIDOutbound, Status: checkFail,
@@ -133,6 +133,11 @@ func fixOutbound(ctx context.Context, g *guest.Client) error {
 	}
 	if _, err := g.Run(ctx, fmt.Sprintf("sudo ip route replace default via %s dev eth0 metric %d", p.eth0GW, fallbackMetric)); err != nil {
 		return fmt.Errorf("adding the eth0 route: %w", err)
+	}
+	// marina keeps eth0 out of DNS (guestdns.go); with lima0 down, eth0's
+	// resolver is the only one left.
+	if _, err := g.Run(ctx, eth0DNSRuntime(p.eth0GW)); err != nil {
+		return fmt.Errorf("enabling DNS on eth0: %w", err)
 	}
 	out, err = g.Run(ctx, outboundProbeScript)
 	if err != nil {

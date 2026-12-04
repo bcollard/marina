@@ -72,7 +72,14 @@ func ensureMirror(ctx context.Context, g *guest.Client, m config.RegistryMirror,
 	// Ensure the cache directory exists in the guest (for host mode, virtiofs makes
 	// the host path available at the same absolute path inside the VM).
 	cacheDir := mirrorCacheDir(m.Name, cacheStorage)
-	if _, err := g.Run(ctx, fmt.Sprintf("mkdir -p %q", cacheDir)); err != nil {
+	// Guest storage lives under /var/lib/marina, which the provision script
+	// creates as root; Run executes as the lima user, so it needs sudo there.
+	// The host-mode path is the user's own virtiofs share: no sudo.
+	mkdir := "mkdir -p %q"
+	if cacheStorage == "guest" {
+		mkdir = "sudo mkdir -p %q"
+	}
+	if _, err := g.Run(ctx, fmt.Sprintf(mkdir, cacheDir)); err != nil {
 		return fmt.Errorf("creating cache dir %q: %w", cacheDir, err)
 	}
 

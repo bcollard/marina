@@ -114,6 +114,12 @@ func runUp(ctx context.Context, showVMLogs bool) error {
 		return fmt.Errorf("detecting lima0 IP: %w", err)
 	}
 
+	// 3b. Keep the guest's DNS off eth0, whose resolver runs inside the
+	// hostagent (see guestdns.go). Before anything resolves a registry name.
+	if err := reconcileGuestDNS(ctx, g); err != nil {
+		return fmt.Errorf("guest DNS: %w", err)
+	}
+
 	// 4. Install extra CA certificates. Before the proxy: a TLS-intercepting
 	// proxy is useless without its certificate trusted, and both end in the
 	// same Docker restart.
