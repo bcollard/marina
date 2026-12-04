@@ -487,6 +487,10 @@ marina cluster create <name>
 marina cluster create <name> --region us-east1 --zone us-east1-a
 marina cluster create <name> -l team=platform -l env=dev   # extra node labels
 
+# Several creates can run at once (separate terminals, or `&` in a script):
+# each reserves its name and num, so they never collide.
+marina cluster create dev & marina cluster create staging & wait
+
 # Apply a fleet from a Fleet manifest (see below)
 marina cluster apply -f fleet.yaml
 marina cluster apply -f fleet.yaml --dry-run

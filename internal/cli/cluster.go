@@ -71,16 +71,13 @@ func runClusterCreate(ctx context.Context, name string, region, zone string, lab
 		return err
 	}
 
-	// The cluster num (subnet/port slot) is always auto-assigned to the lowest
-	// free slot by inspecting live cluster port bindings.
-	usedNums, err := kind.DetectUsedNums(ctx, g)
-	if err != nil {
-		return fmt.Errorf("detecting used cluster nums: %w", err)
-	}
-	num, err := kind.NextFreeNum(usedNums)
+	// The cluster num (subnet/port slot) is auto-assigned to the lowest slot
+	// that no live cluster uses and no concurrent marina command is creating.
+	num, locks, err := reserveClusterNum(ctx, g, cfg, name)
 	if err != nil {
 		return err
 	}
+	defer locks.Release()
 	slog.Info("Auto-assigned cluster num", "name", name, "num", num)
 
 	cl := config.ClusterConfig{Name: name, Num: num, Region: region, Zone: zone, Labels: labels}
@@ -503,9 +500,17 @@ func runClusterMerge(name string) error {
 		return fmt.Errorf("parsing cluster kubeconfig: %w", err)
 	}
 
-	// Load or initialise the default kubeconfig.
-	home, _ := os.UserHomeDir()
-	dstPath := filepath.Join(home, ".kube", "config")
+	// Load or initialise the default kubeconfig, holding the lock until the
+	// merged file is written: concurrent creates would drop each other's entries.
+	lock, err := lockKubeconfig()
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	dstPath, err := defaultKubeconfigPath()
+	if err != nil {
+		return err
+	}
 	var dst kubeconfigFile
 	dstData, err := os.ReadFile(dstPath)
 	switch {
@@ -536,7 +541,7 @@ func runClusterMerge(name string) error {
 	if err != nil {
 		return fmt.Errorf("marshaling merged kubeconfig: %w", err)
 	}
-	if err := os.WriteFile(dstPath, out, 0o600); err != nil {
+	if err := writeFileAtomic(dstPath, out, 0o600); err != nil {
 		return fmt.Errorf("writing ~/.kube/config: %w", err)
 	}
 
@@ -567,8 +572,15 @@ type kubeconfigFile struct {
 // given cluster name from ~/.kube/config. marina strips the "kind-" prefix
 // during exportKubeconfig, so entries are stored under the bare cluster name.
 func removeFromKubeconfig(clusterName string) error {
-	home, _ := os.UserHomeDir()
-	dstPath := filepath.Join(home, ".kube", "config")
+	lock, err := lockKubeconfig()
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	dstPath, err := defaultKubeconfigPath()
+	if err != nil {
+		return err
+	}
 	data, err := os.ReadFile(dstPath)
 	if os.IsNotExist(err) {
 		return nil // nothing to do
@@ -594,7 +606,7 @@ func removeFromKubeconfig(clusterName string) error {
 	if err != nil {
 		return fmt.Errorf("marshaling kubeconfig: %w", err)
 	}
-	if err := os.WriteFile(dstPath, out, 0o600); err != nil {
+	if err := writeFileAtomic(dstPath, out, 0o600); err != nil {
 		return fmt.Errorf("writing ~/.kube/config: %w", err)
 	}
 	slog.Info("Kubeconfig entries removed", "context", entryName, "dst", dstPath)

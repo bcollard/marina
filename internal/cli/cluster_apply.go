@@ -16,6 +16,7 @@ import (
 	"github.com/bcollard/marina/internal/config"
 	"github.com/bcollard/marina/internal/fleet"
 	"github.com/bcollard/marina/internal/guest"
+	"github.com/bcollard/marina/internal/hostlock"
 	"github.com/bcollard/marina/internal/kind"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -99,14 +100,23 @@ func runClusterApply(ctx context.Context, filename string, dryRun bool, maxParal
 		return err
 	}
 
-	existing, err := kind.DetectUsedNums(ctx, g)
-	if err != nil {
-		return fmt.Errorf("detecting existing clusters: %w", err)
-	}
-
-	plan, err := cs.Resolve(existing)
-	if err != nil {
-		return err
+	// A real run reserves the names and nums it will create, so concurrent
+	// marina commands cannot pick the same ones. A dry run only reads.
+	var plan *fleet.Plan
+	if dryRun {
+		existing, err := kind.DetectUsedNums(ctx, g)
+		if err != nil {
+			return fmt.Errorf("detecting existing clusters: %w", err)
+		}
+		if plan, err = cs.Resolve(existing); err != nil {
+			return err
+		}
+	} else {
+		var locks hostlock.Set
+		if plan, locks, err = reserveFleetPlan(ctx, g, cfg, cs); err != nil {
+			return err
+		}
+		defer locks.Release()
 	}
 	plan.Manifest = string(data)
 	if maxParallel > 0 {
@@ -228,7 +238,6 @@ func executePlan(ctx context.Context, g *guest.Client, cfg *config.Config, plan 
 
 	var (
 		mu        sync.Mutex
-		mergeMu   sync.Mutex
 		results   = make(map[string]error) // name → create error (nil = ok)
 		anyFailed bool
 	)
@@ -311,7 +320,7 @@ func executePlan(ctx context.Context, g *guest.Client, cfg *config.Config, plan 
 			}
 
 			fmt.Printf("→ creating cluster %q (num %d)\n", pc.Name, pc.Num)
-			err := createOne(ctx, g, cfg, plan.Name, plan.Manifest, pc, &mergeMu)
+			err := createOne(ctx, g, cfg, plan.Name, plan.Manifest, pc)
 			if err != nil {
 				slog.Error("Cluster creation failed", "cluster", pc.Name, "err", err)
 			} else {
@@ -326,7 +335,7 @@ func executePlan(ctx context.Context, g *guest.Client, cfg *config.Config, plan 
 }
 
 // createOne builds the per-cluster config overrides and creates a single cluster.
-func createOne(ctx context.Context, g *guest.Client, cfg *config.Config, fleetName, manifest string, pc fleet.PlannedCluster, mergeMu *sync.Mutex) error {
+func createOne(ctx context.Context, g *guest.Client, cfg *config.Config, fleetName, manifest string, pc fleet.PlannedCluster) error {
 	// Labels: merged per-cluster/default labels, plus the fleet label.
 	labels := map[string]string{}
 	maps.Copy(labels, pc.Labels)
@@ -368,12 +377,10 @@ func createOne(ctx context.Context, g *guest.Client, cfg *config.Config, fleetNa
 
 	recordFleetMembership(ctx, g, fleetName, manifest, pc)
 
-	// Kubeconfig merge (serialized: it read-modify-writes ~/.kube/config).
+	// Kubeconfig merge (runClusterMerge serializes on a host lock: it
+	// read-modify-writes ~/.kube/config).
 	if cfg.Kind.AutoMergeKubeconfig != nil && *cfg.Kind.AutoMergeKubeconfig {
-		mergeMu.Lock()
-		err := runClusterMerge(pc.Name)
-		mergeMu.Unlock()
-		if err != nil {
+		if err := runClusterMerge(pc.Name); err != nil {
 			slog.Warn("Auto-merge kubeconfig failed", "cluster", pc.Name, "err", err)
 		}
 	}

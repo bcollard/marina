@@ -127,6 +127,7 @@ internal/config/dns.go               DNSConfig (+ NameTemplate, TLSConfig), DNSE
 internal/localca/localca.go          Store: EnsureRoot / EnsureCluster (intermediate + wildcard, renew <30d) / RemoveCluster — in-process via github.com/bcollard/homepki/pkg/pki
 internal/localca/cluster.go          InstallInCluster (wildcard Secret, root ConfigMap, ClusterIssuer if cert-manager present), CopySecret
 internal/localca/trust.go            Trusted / Trust / Untrust — macOS System keychain via `security` under sudo
+internal/hostlock/hostlock.go        Acquire/TryAcquire — flock(2) host locks (cluster name/num reservation, ~/.kube/config, local CA)
 internal/hostsudo/hostsudo.go        Run — sudo (or `sudo -n` when non-interactive) for the resolver file and keychain trust
 internal/fleet/fleet.go              Fleet manifest: types, Parse, Validate (names-only minimal form, dependsOn DAG, cycle detection)
 internal/fleet/plan.go               Resolve → Plan (num pre-assignment, defaults merge, existence marking), DeletionOrder
@@ -160,6 +161,8 @@ internal/cli/prune.go                `marina prune` — removes superseded guest
 internal/cli/autostart.go            `marina autostart` — launchd agent (run.marina.autostart) running `marina up` at login
 internal/cli/config_cmd.go           `marina config edit` — opens config in $VISUAL / $EDITOR
 internal/cli/cluster.go              `marina cluster` subcommands (create/delete/list/label/e2e-test-nginx; use+merge deprecated → kubeconfig)
+internal/cli/reserve.go              reserveClusterNum / reserveFleetPlan — host-lock name+num reservation for concurrent creates
+internal/cli/kubeconfig_file.go      lockKubeconfig, writeFileAtomic — ~/.kube/config read-modify-write under a host lock
 internal/cli/kubeconfig.go           `marina kubeconfig` (path/env/merge/remove/use) — kubeconfig helpers; `use` merges + kubectl use-context
 internal/cli/cluster_apply.go        `marina cluster apply -f`/`delete -f` — Fleet manifest: dependsOn DAG scheduler, maxParallel, skip-existing, serialized kubeconfig merge, per-cluster overrides
 internal/cli/fleet.go                `marina fleet` subcommands (list/describe/create/delete/label) — fleet membership tracked by the marina.run/fleet node label, not the manifest; describe curates infra labels in text, full set in json/yaml
@@ -358,7 +361,7 @@ Replacing `/usr/local/bin/marina` while the hostagent is running causes macOS `a
 
 ## Cluster creation flow (`marina cluster create <name>`)
 
-1. **Auto-assign num** — inspect live `<name>-control-plane` containers' port bindings (70N → num=N); find lowest free slot 1–99.
+1. **Reserve name + num** (`reserveClusterNum`, `internal/cli/reserve.go`) — lock `~/.marina/locks/<vm>/cluster-<name>.lock`, then the lowest num 1–99 that no live `<name>-control-plane` publishes (port 70N → num=N) **and** whose `num-<N>.lock` is free; live nums are re-read once the lock is held. Locks are flock(2) (`internal/hostlock`), held until the create returns; the kernel drops them if marina dies, so nothing goes stale. This is what lets several `cluster create`/`fleet create` commands run at once.
 2. **Resolve API server address** — by default (`network.disablePortMirroring: true`) resolves the VM's live `lima0` IP via SSH (`routing.Lima0IP`) to embed in the cert SANs; with `disablePortMirroring: false` it uses `127.0.0.1`.
 3. **Build kind cluster config** with:
    - API port `70<num>` on `0.0.0.0`
@@ -391,7 +394,7 @@ A declarative fleet applied via `marina cluster apply -f <file>`. See `examples/
 - **`ClusterEntry` unmarshals from a bare string OR an object** (`fleet.ClusterEntry.UnmarshalYAML`) — that's what makes the names-only form work.
 - **Per-cluster options**: `dependsOn`, `num`, `nodeVersion`, `region`, `zone`, `registries` (cherry-pick: `mirrors` — `nil`=all, `["*"]`=all, `[]`=none, `[names]`=subset, by config mirror name), `addons.metricsServer` (`enabled`/`version`/`kubeletInsecureTLS`), `labels` (map). `spec.defaults` supplies inherited values (labels are merged, entry wins).
 - **Scheduler** (`internal/cli/cluster_apply.go`): builds a dependsOn DAG, creates clusters up to `spec.maxParallel` at a time (default 1 = sequential), gating each on its dependencies via per-cluster `done` channels. `strategy: FailFast` (default) stops scheduling new clusters after the first failure; `ContinueOnError` presses on.
-- **Race-safety** (ties into [[project_concurrent_cluster_create]]): all nums are **pre-assigned** in `fleet.Resolve` before any create (honouring explicit nums, filling gaps around live clusters); kubeconfig merges are **serialized** behind a mutex even when creates run in parallel.
+- **Race-safety**: all nums are **pre-assigned** in `fleet.Resolve` before any create (honouring explicit nums, filling gaps around live clusters). A real run (`reserveFleetPlan`) then locks every planned name and num; a num another marina command holds is treated as taken and the plan is resolved again. Kubeconfig merges and removals take `~/.marina/locks/kubeconfig.lock` (per user: two VMs share `~/.kube/config`) and write via temp file + rename. Local-CA issuance takes `~/.marina/pki/<domain>/.lock` besides the in-process `storeMu`.
 - **Additive**: existing clusters are skipped (never recreated/mutated). Mirror-name selections are validated against the config catalog up front.
 - **Teardown**: `marina cluster delete -f <file>` deletes the manifest's clusters that exist, in reverse-dependency order (`fleet.DeletionOrder`), prompting unless `--yes`.
 - **Node labels** (`kind.applyNodeLabels`, applied post-create via `kubectl label nodes --all --overwrite`, admin creds so no NodeRestriction): every marina cluster always gets `managed-by=marina`; fleets add `marina.run/fleet=<metadata.name>`; `region`/`zone` are surfaced as `topology.kubernetes.io/*` (kubeadm node-labels patch); custom labels come from `-l key=value` (CLI) or `labels:`/`defaults.labels` (Fleet). Validated by `config.ValidateLabels` before any create. Existing clusters can be relabeled with `marina cluster label <name> -l key=value` / `-l key-` (reuses `kind.LabelNodes`).
