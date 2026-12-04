@@ -26,6 +26,7 @@
 package localca
 
 import (
+	"context"
 	"crypto"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -38,6 +39,8 @@ import (
 	"time"
 
 	"github.com/bcollard/homepki/pkg/pki"
+
+	"github.com/bcollard/marina/internal/hostlock"
 )
 
 // keyType is ECDSA P-256 for every tier: small, fast, and accepted everywhere a
@@ -51,8 +54,8 @@ const renewBefore = 30 * 24 * time.Hour
 // storeMu serialises issuance. A fleet applied with maxParallel > 1 creates its
 // members concurrently, and every member asks for the same fleet intermediate:
 // unserialised, two goroutines would each generate one and interleave their
-// writes to ca.crt and ca.key. One process-wide lock is enough — issuance is a
-// few milliseconds, and marina runs one command at a time.
+// writes to ca.crt and ca.key. Store.lock adds a host lock for concurrent
+// marina commands.
 var storeMu sync.Mutex
 
 // Store is the CA for one DNS domain.
@@ -112,9 +115,27 @@ type Cluster struct {
 // EnsureRoot loads the root CA, creating it on first use. created reports
 // whether it was just made — the caller then needs to trust it.
 func (s *Store) EnsureRoot() (cert *x509.Certificate, key crypto.Signer, created bool, err error) {
-	storeMu.Lock()
-	defer storeMu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	defer unlock()
 	return s.ensureRoot()
+}
+
+// lock serialises issuance within this process (storeMu) and across marina
+// processes (a host lock in the store directory): two `marina cluster create`
+// commands for members of one fleet both ask for the fleet intermediate.
+func (s *Store) lock() (func(), error) {
+	storeMu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	l, err := hostlock.Acquire(ctx, filepath.Join(s.Dir, ".lock"), "issuing certificates")
+	if err != nil {
+		storeMu.Unlock()
+		return nil, err
+	}
+	return func() { l.Release(); storeMu.Unlock() }, nil
 }
 
 func (s *Store) ensureRoot() (cert *x509.Certificate, key crypto.Signer, created bool, err error) {
@@ -179,8 +200,11 @@ func (s *Store) ensureZone(kind Kind, name string) (*Cluster, error) {
 	if err := validName(name); err != nil {
 		return nil, err
 	}
-	storeMu.Lock()
-	defer storeMu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	root, rootKey, _, err := s.ensureRoot()
 	if err != nil {
 		return nil, err
