@@ -29,8 +29,8 @@ github.com/apparentlymart/go-textseg/v17 v17.0.1/go.mod h1:fa8X4jgGeevslICIY6Lcd
 github.com/armon/go-proxyproto v0.0.0-20210323213023-7e956b284f0a/go.mod h1:QmP9hvJ91BbJmGVGSbutW19IC0Q9phDCLGaomwTJbgU=
 github.com/balajiv113/fd v0.0.0-20230330094840-143eec500f3e h1:IdMhFPEfTZQU971tIHx3UhY4l+yCeynprnINrDTSrOc=
 github.com/balajiv113/fd v0.0.0-20230330094840-143eec500f3e/go.mod h1:aXGMJsd3XrnUFTuyf/pTGg5jG6CY8JMZ5juywvShjgQ=
-github.com/bcollard/homepki v0.8.1 h1:btSlskrTCYH8ydskXzthDO5x6JwvWax/AYBkJ4zGx5k=
-github.com/bcollard/homepki v0.8.1/go.mod h1:WaXtOS1IRh9yzCAkHvKm+waeKp8lMMBfbnuuzv3cQFA=
+github.com/bcollard/homepki v0.8.2 h1:BgARxszwcQYs0a5p2nZ7gsQizwV1TcpVo7UPaTyl2k4=
+github.com/bcollard/homepki v0.8.2/go.mod h1:UA14M4M7cDk4RyaItIo8ar5/2USK4wHI5QPonsgqh5I=
 github.com/bmatcuk/doublestar/v4 v4.7.1 h1:fdDeAqgT47acgwd9bd9HxJRDmc9UAmPpc+2m0CXv75Q=
 github.com/bmatcuk/doublestar/v4 v4.7.1/go.mod h1:xBQ8jztBU6kakFMg+8WGxn0c6z1fTSPVIjEY1Wr7jzc=
 github.com/cheggaaa/pb/v3 v3.2.1 h1:aprZbFRG+B7+ug76S8QZ6Y1PW168UHzOmbC3wa+aU6I=

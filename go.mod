@@ -3,7 +3,7 @@ module github.com/bcollard/marina
 go 1.26.8
 
 require (
-	github.com/bcollard/homepki v0.8.1
+	github.com/bcollard/homepki v0.8.2
 	github.com/docker/go-units v0.5.0
 	github.com/lima-vm/lima/v2 v2.3.0
 	github.com/sirupsen/logrus v1.10.2
