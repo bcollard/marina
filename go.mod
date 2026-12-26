@@ -5,7 +5,7 @@ go 1.26.8
 require (
 	github.com/bcollard/homepki v0.8.2
 	github.com/docker/go-units v0.5.0
-	github.com/lima-vm/lima/v2 v2.3.1
+	github.com/lima-vm/lima/v2 v2.3.2
 	github.com/sirupsen/logrus v1.10.2
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.62.0
@@ -15,8 +15,7 @@ require (
 )
 
 require (
-	github.com/Code-Hex/go-infinity-channel v1.0.0 // indirect
-	github.com/Code-Hex/vz/v3 v3.8.0 // indirect
+	github.com/Code-Hex/vz/v4 v4.0.0 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/VividCortex/ewma v1.2.0 // indirect
 	github.com/a8m/envsubst v1.4.3 // indirect
@@ -37,6 +36,7 @@ require (
 	github.com/dimchansky/utfbom v1.2.0 // indirect
 	github.com/diskfs/go-diskfs v1.9.4 // indirect
 	github.com/djherbis/times v1.6.0 // indirect
+	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/elliotchance/orderedmap v1.8.0 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/fsnotify/fsnotify v1.8.0 // indirect
