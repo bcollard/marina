@@ -14,6 +14,15 @@ func testConfig(t *testing.T) *config.Config {
 	return &config.Config{Network: config.NetworkConfig{KindBridgeCIDR: config.DefaultKindCIDR}}
 }
 
+func TestExternalDNSManifestAliasOff(t *testing.T) {
+	cfg := testConfig(t)
+	off := ""
+	cfg.Network.DNS.AliasTemplate = &off
+	if m := ExternalDNSManifest(cfg, "dev", ""); strings.Count(m, "--fqdn-template=") != 1 {
+		t.Errorf("alias off still renders a second --fqdn-template")
+	}
+}
+
 func TestZoneKey(t *testing.T) {
 	if got := zoneKey("dev.demo.internal"); got != "/skydns/internal/demo/dev/" {
 		t.Errorf("zoneKey = %q", got)
@@ -79,6 +88,7 @@ func TestExternalDNSManifest(t *testing.T) {
 		// Must reach the pod unrendered: the Helm chart's tpl turned this into
 		// "..dev.demo.internal" and every record landed under an empty name.
 		"--fqdn-template={{.Name}}.{{.Namespace}}.dev.demo.internal",
+		"--fqdn-template={{.Name}}-{{.Namespace}}.dev.demo.internal", // the alias (default on)
 		"--combine-fqdn-annotation",
 		"value: http://172.30.255.52:2379",
 		ExternalDNSImage,

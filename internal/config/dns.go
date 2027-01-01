@@ -47,6 +47,16 @@ type DNSConfig struct {
 	// flattens the automatic names into that one label, at the cost of
 	// ambiguity (a-b in c vs a in b-c) and a shared 63-character label.
 	NameTemplate string `yaml:"nameTemplate"`
+	// AliasTemplate is a second automatic name, one label under the cluster
+	// zone, so the cluster's *.<cluster>.<domain> wildcard covers it: every
+	// LoadBalancer Service gets a trusted HTTPS name with no annotation.
+	// A second ExternalDNS --fqdn-template. nil = default
+	// "{{.Name}}-{{.Namespace}}"; "" turns it off. Must render one label.
+	// A Service whose rendered alias is longer than 63 characters gets none
+	// (ExternalDNS skips the invalid name), and two Services rendering the
+	// same alias (a-b in c, a in b-c) leave it to the first (TXT ownership).
+	// Takes effect at cluster creation, or on `marina dns attach`.
+	AliasTemplate *string `yaml:"aliasTemplate"`
 	// Ingress adds ExternalDNS's ingress source: Ingress rule hosts (and
 	// hostname annotations on Ingresses) are published at the controller's
 	// VIP. nil = default (false). Off by default because ExternalDNS applies
@@ -83,6 +93,9 @@ const DefaultDNSDomain = "demo.internal"
 // cluster zone.
 const DefaultDNSNameTemplate = "{{.Name}}.{{.Namespace}}"
 
+// DefaultDNSAliasTemplate is the one-label alias, covered by the cluster wildcard.
+const DefaultDNSAliasTemplate = "{{.Name}}-{{.Namespace}}"
+
 // dnsHostOctets are the last two octets of the DNS containers' addresses.
 // x.y.255.0/24 is outside every MetalLB pool (x.y.<num>.* for num 1–99) and far
 // above where Docker's IPAM starts handing out container addresses (x.y.0.2).
@@ -112,6 +125,14 @@ func (c *Config) DNSNameTemplate() string {
 		return t
 	}
 	return DefaultDNSNameTemplate
+}
+
+// DNSAliasTemplate returns the alias template, "" when turned off.
+func (c *Config) DNSAliasTemplate() string {
+	if c.Network.DNS.AliasTemplate == nil {
+		return DefaultDNSAliasTemplate
+	}
+	return strings.TrimSpace(*c.Network.DNS.AliasTemplate)
 }
 
 // DNSIngressEnabled reports whether ExternalDNS publishes Ingresses as well as
@@ -188,7 +209,10 @@ func validateDNS(c *Config) []error {
 		errs = append(errs, fmt.Errorf("network.dns.domain %q: .local is reserved for multicast DNS and resolves inconsistently — use a subdomain of .internal", domain))
 	}
 
-	errs = append(errs, validateNameTemplate(c.DNSNameTemplate())...)
+	errs = append(errs, validateNameTemplate("nameTemplate", c.DNSNameTemplate(), false)...)
+	if a := c.DNSAliasTemplate(); a != "" {
+		errs = append(errs, validateNameTemplate("aliasTemplate", a, true)...)
+	}
 
 	_, cidr, err := net.ParseCIDR(c.Network.KindBridgeCIDR)
 	if err == nil {
@@ -202,25 +226,31 @@ func validateDNS(c *Config) []error {
 }
 
 // validateNameTemplate parses the template and renders it for a sample Service,
-// so a typo fails `marina up` instead of silently publishing nothing.
-func validateNameTemplate(tmpl string) []error {
-	t, err := template.New("nameTemplate").Option("missingkey=zero").Parse(tmpl)
+// so a typo fails `marina up` instead of silently publishing nothing. oneLabel:
+// the result must be a single DNS label (the alias, for the wildcard).
+func validateNameTemplate(field, tmpl string, oneLabel bool) []error {
+	key := "network.dns." + field
+	t, err := template.New(field).Option("missingkey=zero").Parse(tmpl)
 	if err != nil {
-		return []error{fmt.Errorf("network.dns.nameTemplate %q: %w", tmpl, err)}
+		return []error{fmt.Errorf("%s %q: %w", key, tmpl, err)}
 	}
 	var b strings.Builder
 	sample := map[string]any{"Name": "web", "Namespace": "default", "Labels": map[string]string{}, "Annotations": map[string]string{}}
 	if err := t.Execute(&b, sample); err != nil {
-		return []error{fmt.Errorf("network.dns.nameTemplate %q: %w", tmpl, err)}
+		return []error{fmt.Errorf("%s %q: %w", key, tmpl, err)}
 	}
 	out := b.String()
 	if out == "" {
-		return []error{fmt.Errorf("network.dns.nameTemplate %q renders to an empty name", tmpl)}
+		return []error{fmt.Errorf("%s %q renders to an empty name", key, tmpl)}
 	}
-	for _, l := range strings.Split(out, ".") {
+	labels := strings.Split(out, ".")
+	for _, l := range labels {
 		if !dnsLabelRE.MatchString(l) {
-			return []error{fmt.Errorf("network.dns.nameTemplate %q renders %q for a sample Service — not a valid relative DNS name (marina appends the cluster zone itself)", tmpl, out)}
+			return []error{fmt.Errorf("%s %q renders %q for a sample Service — not a valid relative DNS name (marina appends the cluster zone itself)", key, tmpl, out)}
 		}
+	}
+	if oneLabel && len(labels) > 1 {
+		return []error{fmt.Errorf("%s %q renders %q for a sample Service — an alias must be one label, or the cluster wildcard does not cover it (\"\" turns aliases off)", key, tmpl, out)}
 	}
 	return nil
 }

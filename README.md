@@ -277,6 +277,7 @@ network:
     enabled: true                   # default; false removes the containers, rules and resolver file
     domain: "demo.internal"         # names: <service>.<namespace>.<cluster>.<domain>
     nameTemplate: "{{.Name}}.{{.Namespace}}"   # automatic name, relative to <cluster>.<domain>
+    aliasTemplate: "{{.Name}}-{{.Namespace}}"  # second name, one label: covered by the cluster wildcard ("" = off)
     ingress: false                  # true also publishes Ingress hosts (and a template name per Ingress)
     tls:
       enabled: true                 # local CA: trusted root + a *.<cluster>.<domain> wildcard per cluster
@@ -677,7 +678,7 @@ curl https://shop.dev.demo.internal/     # serve that Secret; browsers trust it
 | `marina ca trust` / `untrust` | Add or remove the root's keychain trust (sudo) |
 
 - **Constrained by design.** The root may only issue under `.demo.internal` and each cluster's intermediate only under `.<cluster>.demo.internal`, so trusting the root cannot be abused for any other site. The root's key never leaves `~/.marina/pki/`.
-- **One label.** `*.dev.demo.internal` covers annotated names and Ingress hosts (`shop.dev.demo.internal`), not the automatic `web.default.dev.demo.internal`. For those, use cert-manager with the `marina-ca` ClusterIssuer, or set `nameTemplate: "{{.Name}}-{{.Namespace}}"`.
+- **One label.** `*.dev.demo.internal` covers annotated names and Ingress hosts (`shop.dev.demo.internal`), not the automatic `web.default.dev.demo.internal`. Since v0.3.20 every LoadBalancer Service also gets a one-label **alias**, `web-default.dev.demo.internal` (`network.dns.aliasTemplate`), which the wildcard covers: use it for HTTPS. Existing clusters get aliases with `marina dns attach <cluster>`. For other names, use cert-manager with the `marina-ca` ClusterIssuer.
 - **Fleets** get their own intermediate, constrained to `.<fleet>.demo.internal`, and a `*.<fleet>.demo.internal` wildcard in every member as `default/marina-fleet-wildcard-tls` (plus a `marina-fleet-ca` ClusterIssuer with cert-manager). Neither a member's intermediate nor the fleet's can sign for the other's zone.
 - **Upgrading from v0.2.2/0.2.3:** run `marina ca attach <cluster>` on each cluster. Those versions issued certificates macOS rejects (a name-constraint quirk in Apple's verifier); `attach` re-issues and re-installs them.
 - **Pods** trust the root once it is mounted: the ConfigMap `default/marina-root-ca` holds it.

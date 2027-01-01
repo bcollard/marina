@@ -113,6 +113,37 @@ func TestDNSNameTemplate(t *testing.T) {
 	}
 }
 
+func TestDNSAliasTemplate(t *testing.T) {
+	cfg := &Config{}
+	applyDefaults(cfg)
+	if got := cfg.DNSAliasTemplate(); got != DefaultDNSAliasTemplate {
+		t.Errorf("default alias = %q", got)
+	}
+	off := ""
+	cfg.Network.DNS.AliasTemplate = &off
+	if got := cfg.DNSAliasTemplate(); got != "" {
+		t.Errorf(`alias "" = %q, want off`, got)
+	}
+	if err := Validate(cfg); err != nil {
+		t.Errorf("alias off: %v", err)
+	}
+	for tmpl, wantErr := range map[string]string{
+		"{{.Name}}":                "",
+		"{{.Name}}.{{.Namespace}}": "must be one label",
+		"{{.Name":                  "aliasTemplate",
+	} {
+		v := tmpl
+		cfg.Network.DNS.AliasTemplate = &v
+		err := Validate(cfg)
+		switch {
+		case wantErr == "" && err != nil:
+			t.Errorf("%q: unexpected error %v", tmpl, err)
+		case wantErr != "" && (err == nil || !strings.Contains(err.Error(), wantErr)):
+			t.Errorf("%q: error = %v, want %q", tmpl, err, wantErr)
+		}
+	}
+}
+
 func TestTLSEnabled(t *testing.T) {
 	cfg := &Config{}
 	applyDefaults(cfg)

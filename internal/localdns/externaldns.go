@@ -53,6 +53,12 @@ const ExternalDNSNamespace = "external-dns"
 func ExternalDNSManifest(cfg *config.Config, cluster, fleet string) string {
 	zone := cfg.ClusterDNSZone(cluster)
 	fleetFilter := ""
+	// The alias: a second --fqdn-template, one label under the zone, so the
+	// cluster wildcard covers it (network.dns.aliasTemplate).
+	aliasArg := ""
+	if a := cfg.DNSAliasTemplate(); a != "" {
+		aliasArg = "\n            - --fqdn-template=" + a + "." + zone
+	}
 	ingressSource := ""
 	if cfg.DNSIngressEnabled() {
 		ingressSource = "\n            - --source=ingress"
@@ -140,7 +146,7 @@ spec:
             - --domain-filter=%[4]s%[7]s
             - --policy=sync
             - --interval=15s
-            - --fqdn-template=%[6]s.%[4]s
+            - --fqdn-template=%[6]s.%[4]s%[9]s
             - --combine-fqdn-annotation
           env:
             - name: ETCD_URLS
@@ -154,7 +160,7 @@ spec:
             runAsGroup: 65532
             runAsNonRoot: true
             runAsUser: 65532
-`, ExternalDNSNamespace, ExternalDNSImage, cluster, zone, cfg.DNSEtcdIP(), cfg.DNSNameTemplate(), fleetFilter, ingressSource)
+`, ExternalDNSNamespace, ExternalDNSImage, cluster, zone, cfg.DNSEtcdIP(), cfg.DNSNameTemplate(), fleetFilter, ingressSource, aliasArg)
 }
 
 // InstallExternalDNS applies the manifest to a cluster and waits for it.
