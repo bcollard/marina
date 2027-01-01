@@ -613,6 +613,9 @@ the flow through Apple's `NEGuardProxyProvider` (nesessionmanager), CFIL verdict
   `kubeconfig merge` after a VM restart" caveat is gone. Verified: from Ghostty (denied), the lima0
   IP is refused in 5 ms while `172.30.255.50:7001` and `:5030` connect; survives `systemctl restart
   docker` and `marina down && up`.
+- **doctor `local-network` warns only when needed** (v0.3.21): blocked, but no kubeconfig on the VM IP
+  → `ok` ("nothing marina set up needs it"). Marina UI runs doctor as its child, and Marina UI is
+  rarely allowed Local Network access; before, its Diagnostics tab showed a warning that changed nothing.
 - **Trade-off.** The API servers now need the host route (as VIPs always did). No route (declined
   sudo, a VPN claiming 172.16/12) → use `disablePortMirroring: false`. The kind CIDR must be an IPv4
   /16 (validated always, not only with DNS).

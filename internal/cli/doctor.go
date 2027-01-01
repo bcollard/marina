@@ -260,7 +260,7 @@ func diagnose(ctx context.Context) (*doctorReport, *doctorEnv, error) {
 	rep.Checks = append(rep.Checks, checkRoutedAddress(ctx, g, cfg))
 
 	// macOS Local Network Privacy, for programs started from this app.
-	rep.Checks = append(rep.Checks, checkLocalNetwork(ctx, g))
+	rep.Checks = append(rep.Checks, checkLocalNetwork(ctx, g, cfg))
 
 	// Guest IP forwarding.
 	fwd, err := g.Run(ctx, "cat /proc/sys/net/ipv4/ip_forward")
