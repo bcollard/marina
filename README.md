@@ -229,7 +229,10 @@ After `marina up`, the kind bridge CIDR is routed from your Mac directly to the 
 
 > 📚 Full reference: [Configuration](https://marina.run/docs/configuration.html)
 
-The default config path is `~/.marina/config.yaml`. Use `marina config edit` to open it in your `$EDITOR`, or copy `config.example.yaml` to get started.
+The default config path is `~/.marina/config.yaml`. marina creates it on the first `marina up` (or `marina config edit`), with every option described in comments: the file is [`config.example.yaml`](config.example.yaml). Options left at their default appear commented out, so `cpus` and `memory` keep following the Mac you run on.
+
+- `marina config explain <key>` describes one option (`marina config explain` lists them all).
+- `marina config annotate` adds the comments to a config created before v0.3.19, keeping your values and your own comments (the previous file is saved as `config.yaml.bak`).
 
 ```yaml
 # ── VM ──────────────────────────────────────────────────────────────────────
@@ -349,6 +352,8 @@ hidden. Use `--lima-log-level trace|debug|info|warn|error|off` to surface them
 | `marina shell <cmd> [args...]` | Run a command in the VM and exit with its exit code |
 | `marina copy <src>... <dst>` | Copy files between host and VM (`vm:` marks the VM side; `-r` for directories) |
 | `marina config edit` | Open the config file in `$VISUAL` / `$EDITOR` |
+| `marina config explain [key]` | Describe a config option; no key lists them all |
+| `marina config annotate` | Add the option descriptions as comments to the config file (`--print`: to stdout) |
 | `marina disk resize <size>` | Grow the VM disk (e.g. `80GiB`) — applied on the next VM start |
 | `marina disk resize-image <size>` | Grow the persistent image-cache disk (`vm.imageDisk`) in place, keeping the cached images |
 | `marina prune` | Remove reclaimable cached files (`--dry-run`, `--downloads`, `-y`) |

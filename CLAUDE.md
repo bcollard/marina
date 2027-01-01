@@ -163,7 +163,8 @@ internal/cli/disk.go                 `marina disk resize` — grows vm.disk + th
                                      `marina disk resize-image` — grows the vm.imageDisk data disk in place (VM must be stopped)
 internal/cli/prune.go                `marina prune` — removes superseded guest agents, orphaned registry caches, (opt-in) Lima download cache
 internal/cli/autostart.go            `marina autostart` — launchd agent (run.marina.autostart) running `marina up` at login
-internal/cli/config_cmd.go           `marina config edit` — opens config in $VISUAL / $EDITOR
+internal/cli/config_cmd.go           `marina config edit|explain|annotate` — opens config in $VISUAL / $EDITOR; describes an option; adds the option comments
+internal/config/docs.go              OptionDocs (one entry per key: the single source of config comments), RenderDocumented (generated config = config.example.yaml), Annotate (inserts comments into an existing file, idempotent), Explain
 internal/cli/cluster.go              `marina cluster` subcommands (create/delete/list/label/e2e-test-nginx; use+merge deprecated → kubeconfig)
 internal/cli/reserve.go              reserveClusterNum / reserveFleetPlan — host-lock name+num reservation for concurrent creates
 internal/cli/kubeconfig_file.go      lockKubeconfig, writeFileAtomic — ~/.kube/config read-modify-write under a host lock
@@ -188,13 +189,23 @@ internal/cli/hostagent.go            `marina hostagent` — hidden; Lima spawns 
 
 ## Configuration schema (`config.yaml`)
 
+> **The generated config is documented, and config.example.yaml is that file.**
+> `config.WriteDefaultConfig` writes `RenderDocumented(defaults)`: every option
+> from `config.OptionDocs` with its description as comments; `Set: false` options
+> (cpus, memory, rosetta, disablePortMirroring, …) appear commented out, so a
+> generated config no longer pins cpus/memory. `config.example.yaml` is generated
+> from the same table (`go test ./internal/config -run TestExampleFileUpToDate -update`);
+> `TestEveryOptionDocumented` fails when a yaml field has no entry, so a new
+> option must be documented there. `marina config annotate` inserts the same
+> comments into an older file as text (never re-encodes the YAML: yaml.v3 moves
+> trailing comments to the wrong indentation).
+
 > **Defaults are applied on every load, not baked into the file.**
 > `config.applyDefaults` runs inside `LoadConfig`, so any key *absent* from the
 > file is recomputed each run — which is what lets `vm.cpus`/`vm.memory` scale to
 > whichever Mac reads it. A key *present* in the file always wins and is never
-> recomputed. `WriteDefaultConfig` (used when no config exists) is the exception:
-> it computes once and writes the numbers in as literal values, so a generated
-> config is a **pinned** config and does not adapt if copied to another machine.
+> recomputed. Until v0.3.18 `WriteDefaultConfig` wrote the computed cpus/memory in
+> as literal values (a pinned config); since v0.3.19 it leaves them commented out.
 
 
 Cluster lifecycle is **not** in the config file. The config drives infrastructure only.
@@ -440,6 +451,9 @@ marina shell <cmd> [args...]           Run a command in the VM (stdin/stdout pas
 marina copy <src>... <dst>             Copy files host↔VM; prefix the VM side with `vm:` (or the VM's name)
   -r, --recursive                      Copy directories
 marina config edit                     Open config in $VISUAL / $EDITOR / nano / vi
+marina config explain [key]            Describe an option (default, example); no key lists every option
+marina config annotate                 Insert the option comments into the config (keeps values + own comments; <config>.bak)
+  --print                              Write the result to stdout instead
 
 marina disk resize <size>              Grow the VM disk (e.g. 80GiB); rewrites vm.disk + instance lima.yaml, applied on next start
 marina disk resize-image <size>        Grow the persistent image-cache disk (vm.imageDisk), preserving the cached images.
