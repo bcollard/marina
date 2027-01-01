@@ -348,8 +348,6 @@ func applyDefaults(cfg *Config) {
 	}
 }
 
-// WriteDefaultConfig writes a default config file to path with sensible defaults.
-// The directory must already exist or be created by the caller.
 // Documentation URLs surfaced in CLI output. The example config is not present
 // on a Homebrew install — only in the repo — so point at the hosted copy rather
 // than a filename the user cannot open.
@@ -360,28 +358,13 @@ const (
 	ConfigDocsURL = "https://marina.run/docs/configuration.html"
 )
 
+// WriteDefaultConfig writes the default config, with every option described
+// in comments (RenderDocumented). The directory must already exist.
+// cpus and memory stay commented out, so they keep following the Mac.
 func WriteDefaultConfig(path string) error {
 	cfg := &Config{}
 	applyDefaults(cfg)
-
-	var buf strings.Builder
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2) // 2-space indent (matches config.example.yaml)
-	if err := enc.Encode(cfg); err != nil {
-		return fmt.Errorf("marshaling default config: %w", err)
-	}
-	_ = enc.Close()
-
-	// yaml encoding drops struct comments, so splice a cautionary note in above
-	// the nodeVersion field (indented to match its 2-space nesting under kind:).
-	note := "  # ⚠ nodeVersion is matched to the kind CLI bundled in the VM.\n" +
-		"  # Changing it to another kindest/node tag is UNSUPPORTED and may cause cluster\n" +
-		"  # creation to fail or hang (kubeadm/containerd errors), or other unexpected\n" +
-		"  # behaviour. 'marina cluster create' logs a warning when this is overridden.\n"
-	body := strings.Replace(buf.String(), "  nodeVersion:", note+"  nodeVersion:", 1)
-
-	header := "# marina configuration — edit to customise, then re-run 'marina up'\n# Reference: " + ConfigDocsURL + "\n\n"
-	return os.WriteFile(path, []byte(header+body), 0o600)
+	return os.WriteFile(path, []byte(RenderDocumented(cfg)), 0o600)
 }
 
 func boolPtr(b bool) *bool { return &b }

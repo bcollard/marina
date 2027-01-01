@@ -177,6 +177,7 @@ Public images pull transparently through the built-in pull-through mirrors (dock
 marina doctor              # Diagnose route, iptables, VPN conflicts, hostagent collisions, why a stopped VM went down, etc.
 marina doctor --fix        # Apply what marina can repair (route, iptables, IP forwarding, VM internet access).
 marina doctor -o json      # Machine-readable checks: stable id, status, fixable.
+marina config explain <key>  # What a config option does, its default and an example (no key: list all).
 marina status              # VM state, clusters, route, iptables snapshot.
 marina status -o json      # Same, machine-readable — prefer this when scripting.
 marina shell <cmd>         # Run a diagnostic command in the VM, e.g. marina shell iptables -t nat -L POSTROUTING -n
