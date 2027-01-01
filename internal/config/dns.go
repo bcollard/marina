@@ -67,6 +67,13 @@ type DNSConfig struct {
 	// Takes effect at cluster creation, or on `marina dns attach` for an
 	// existing cluster.
 	Ingress *bool `yaml:"ingress"`
+	// GatewayAPI adds ExternalDNS's gateway-httproute source: HTTPRoute
+	// hostnames are published at their Gateway's address. nil = default
+	// (false), for the same reason as Ingress (the templates also name each
+	// HTTPRoute object). Needs the Gateway API CRDs in the cluster when
+	// ExternalDNS is installed (cluster create or `marina dns attach`):
+	// without them marina leaves the source out and warns.
+	GatewayAPI *bool `yaml:"gatewayAPI"`
 	// TLS runs a local CA for the zone. See TLSConfig.
 	TLS TLSConfig `yaml:"tls"`
 }
@@ -133,6 +140,12 @@ func (c *Config) DNSAliasTemplate() string {
 		return DefaultDNSAliasTemplate
 	}
 	return strings.TrimSpace(*c.Network.DNS.AliasTemplate)
+}
+
+// DNSGatewayAPIEnabled reports whether ExternalDNS publishes HTTPRoute
+// hostnames. Defaults to false.
+func (c *Config) DNSGatewayAPIEnabled() bool {
+	return c.Network.DNS.GatewayAPI != nil && *c.Network.DNS.GatewayAPI
 }
 
 // DNSIngressEnabled reports whether ExternalDNS publishes Ingresses as well as

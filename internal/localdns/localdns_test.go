@@ -23,6 +23,29 @@ func TestExternalDNSManifestAliasOff(t *testing.T) {
 	}
 }
 
+func TestExternalDNSManifestGateway(t *testing.T) {
+	cfg := testConfig(t)
+	if m := ExternalDNSManifest(cfg, "dev", ""); strings.Contains(m, "gateway") {
+		t.Error("gateway source or RBAC rendered with network.dns.gatewayAPI off")
+	}
+	m := externalDNSManifest(cfg, "dev", "", true)
+	for _, want := range []string{"--source=gateway-httproute", `resources: ["gateways", "httproutes"]`, `resources: ["namespaces"]`} {
+		if !strings.Contains(m, want) {
+			t.Errorf("gateway manifest missing %q", want)
+		}
+	}
+	dec := yaml.NewDecoder(strings.NewReader(m))
+	for {
+		var doc map[string]any
+		if err := dec.Decode(&doc); err != nil {
+			if err.Error() != "EOF" {
+				t.Fatalf("gateway manifest does not parse: %v", err)
+			}
+			break
+		}
+	}
+}
+
 func TestZoneKey(t *testing.T) {
 	if got := zoneKey("dev.demo.internal"); got != "/skydns/internal/demo/dev/" {
 		t.Errorf("zoneKey = %q", got)

@@ -319,6 +319,9 @@ func applyDefaults(cfg *Config) {
 		t := DefaultDNSAliasTemplate
 		cfg.Network.DNS.AliasTemplate = &t
 	}
+	if cfg.Network.DNS.GatewayAPI == nil {
+		cfg.Network.DNS.GatewayAPI = boolPtr(false)
+	}
 	if cfg.Network.DNS.Ingress == nil {
 		cfg.Network.DNS.Ingress = boolPtr(false)
 	}

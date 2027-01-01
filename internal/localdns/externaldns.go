@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/bcollard/marina/internal/config"
 	"github.com/bcollard/marina/internal/guest"
@@ -51,6 +52,13 @@ const ExternalDNSNamespace = "external-dns"
 // through the hostname annotation. Automatic names always stay in the
 // cluster's own zone.
 func ExternalDNSManifest(cfg *config.Config, cluster, fleet string) string {
+	return externalDNSManifest(cfg, cluster, fleet, cfg.DNSGatewayAPIEnabled())
+}
+
+// externalDNSManifest renders the manifest; gateway adds the
+// gateway-httproute source and the RBAC it needs (Gateways, HTTPRoutes and
+// namespaces, which the source reads to match parentRefs).
+func externalDNSManifest(cfg *config.Config, cluster, fleet string, gateway bool) string {
 	zone := cfg.ClusterDNSZone(cluster)
 	fleetFilter := ""
 	// The alias: a second --fqdn-template, one label under the zone, so the
@@ -62,6 +70,17 @@ func ExternalDNSManifest(cfg *config.Config, cluster, fleet string) string {
 	ingressSource := ""
 	if cfg.DNSIngressEnabled() {
 		ingressSource = "\n            - --source=ingress"
+	}
+	gatewayRBAC := ""
+	if gateway {
+		ingressSource += "\n            - --source=gateway-httproute"
+		gatewayRBAC = `
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways", "httproutes"]
+    verbs: ["get", "watch", "list"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "watch", "list"]`
 	}
 	if fleet != "" {
 		fleetFilter = "\n            - --domain-filter=" + cfg.FleetDNSZone(fleet)
@@ -93,7 +112,7 @@ rules:
     verbs: ["get", "watch", "list"]
   - apiGroups: ["extensions", "networking.k8s.io"]
     resources: ["ingresses"]
-    verbs: ["get", "watch", "list"]
+    verbs: ["get", "watch", "list"]%[10]s
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -160,21 +179,37 @@ spec:
             runAsGroup: 65532
             runAsNonRoot: true
             runAsUser: 65532
-`, ExternalDNSNamespace, ExternalDNSImage, cluster, zone, cfg.DNSEtcdIP(), cfg.DNSNameTemplate(), fleetFilter, ingressSource, aliasArg)
+`, ExternalDNSNamespace, ExternalDNSImage, cluster, zone, cfg.DNSEtcdIP(), cfg.DNSNameTemplate(), fleetFilter, ingressSource, aliasArg, gatewayRBAC)
 }
 
 // InstallExternalDNS applies the manifest to a cluster and waits for it.
 // Re-applying is safe: kubectl apply converges to the same objects.
 func InstallExternalDNS(ctx context.Context, g *guest.Client, cfg *config.Config, cluster, fleet string) error {
 	slog.Info("Installing ExternalDNS for local DNS", "cluster", cluster, "zone", cfg.ClusterDNSZone(cluster), "fleet", fleet)
+	gateway := cfg.DNSGatewayAPIEnabled()
+	if gateway && !gatewayAPIInstalled(ctx, g, cluster) {
+		slog.Warn("network.dns.gatewayAPI is on, but the cluster has no Gateway API CRDs: HTTPRoute hostnames are not published. Install the CRDs (or a Gateway implementation), then run `marina dns attach`", "cluster", cluster)
+		gateway = false
+	}
 	script := fmt.Sprintf(`#!/bin/bash
 set -euo pipefail
 %[4]s
 cat <<'MANIFEST_EOF' | kubectl --kubeconfig ${KIND_KUBECONFIG} apply -f -
 %[2]sMANIFEST_EOF
 kubectl --kubeconfig ${KIND_KUBECONFIG} -n %[3]s rollout status deploy/external-dns --timeout=180s
-`, cluster, ExternalDNSManifest(cfg, cluster, fleet), ExternalDNSNamespace, guest.KindKubeconfig("KIND_KUBECONFIG", cluster))
+`, cluster, externalDNSManifest(cfg, cluster, fleet, gateway), ExternalDNSNamespace, guest.KindKubeconfig("KIND_KUBECONFIG", cluster))
 	return g.RunScript(ctx, fmt.Sprintf("install ExternalDNS on cluster %q", cluster), script)
+}
+
+// gatewayAPIInstalled reports whether the cluster serves the Gateway and
+// HTTPRoute CRDs. ExternalDNS's gateway source fails without them.
+func gatewayAPIInstalled(ctx context.Context, g *guest.Client, cluster string) bool {
+	// Run hands the string to the guest's shell; KindKubeconfig carries single
+	// quotes of its own, so no bash -c '...' wrapper.
+	cmd := guest.KindKubeconfig("K", cluster) +
+		`; kubectl --kubeconfig "$K" get crd gateways.gateway.networking.k8s.io httproutes.gateway.networking.k8s.io -o name`
+	out, err := g.Run(ctx, cmd)
+	return err == nil && strings.Count(out, "customresourcedefinition") == 2
 }
 
 // ClusterForward is the CoreDNS stanza that sends the zone from a cluster's
