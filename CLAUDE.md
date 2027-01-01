@@ -247,6 +247,7 @@ network:
     enabled: true                    # default true: local DNS for LoadBalancer Services (see "Local DNS")
     domain: "demo.internal"          # names: <svc>.<ns>.<cluster>.<domain>; must not be a bare TLD or .local
     nameTemplate: "{{.Name}}.{{.Namespace}}"  # ExternalDNS --fqdn-template relative to <cluster>.<domain>; validated by rendering a sample
+    aliasTemplate: "{{.Name}}-{{.Namespace}}" # v0.3.20: a second --fqdn-template, must render ONE label (wildcard-covered); "" = off
     ingress: false                   # default false: true adds ExternalDNS --source=ingress (Ingress hosts + a template name per Ingress);
                                      # applied at cluster create / `marina dns attach`
     tls:
@@ -748,9 +749,15 @@ openssl binary). ECDSA P-256 everywhere — homepki defaults to RSA-2048.
   (content on stdin, path allowlisted) into `/tmp/marina-ca-<cluster>/`, removed by
   the install script's `trap`.
 - **A wildcard covers one label.** `*.<cluster>.<domain>` covers annotated names and
-  Ingress hosts, not the default two-label automatic names; `nameTemplate:
-  "{{.Name}}-{{.Namespace}}"` flattens them (considered as a default and rejected:
-  ambiguous joins, shared 63-char label, and a rename for v0.2.x users).
+  Ingress hosts, not the default two-label automatic names. Flattening
+  `nameTemplate` was rejected as a default (a rename for existing users); since
+  v0.3.20 `network.dns.aliasTemplate` (`{{.Name}}-{{.Namespace}}`) publishes a
+  one-label alias NEXT to the automatic name (ExternalDNS accepts repeated
+  `--fqdn-template`), so every LoadBalancer Service has a wildcard-covered name.
+  Limits: an alias over 63 chars is skipped by ExternalDNS; two Services
+  rendering the same alias (a-b in c, a in b-c) leave it to the first owner.
+  Verified on a throwaway cluster: `curl https://web-default.<c>.demo.internal`
+  verifies with the wildcard, the automatic name does not.
 - **Fleet zones (`<fleet>.<domain>`).** Members' ExternalDNS get a second
   `--domain-filter` for the fleet zone (set at create, `fleet adopt`/`--adopt`,
   and `dns attach`, from the live `marina.run/fleet` label). Automatic names stay in

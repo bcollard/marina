@@ -315,6 +315,10 @@ func applyDefaults(cfg *Config) {
 	if cfg.Network.DNS.NameTemplate == "" {
 		cfg.Network.DNS.NameTemplate = DefaultDNSNameTemplate
 	}
+	if cfg.Network.DNS.AliasTemplate == nil {
+		t := DefaultDNSAliasTemplate
+		cfg.Network.DNS.AliasTemplate = &t
+	}
 	if cfg.Network.DNS.Ingress == nil {
 		cfg.Network.DNS.Ingress = boolPtr(false)
 	}

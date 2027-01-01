@@ -84,6 +84,12 @@ network:
     # annotation external-dns.kubernetes.io/hostname.
     nameTemplate: '{{.Name}}.{{.Namespace}}'
 
+    # Second automatic name, one label under <cluster>.<domain>, so the cluster's
+    # wildcard certificate covers it: nginx in default gets nginx-default.<cluster>.<domain>,
+    # trusted for HTTPS. "" turns it off. New clusters; `marina dns attach <cluster>`
+    # for existing ones. A Service whose alias passes 63 characters gets none.
+    aliasTemplate: '{{.Name}}-{{.Namespace}}'
+
     # Also give DNS names to Ingress hosts, at the ingress controller's IP.
     # Off by default: every Ingress would also get <ingress>.<ns>.<cluster>.<domain>.
     # New clusters; `marina dns attach <cluster>` for existing ones.
