@@ -191,7 +191,7 @@ func runUp(ctx context.Context, showVMLogs bool) error {
 	}
 
 	// 9. Install no-NAT rules + systemd persistence in guest.
-	if err := routing.InstallNoNat(ctx, g, cfg.Network.KindBridgeCIDR, localDNSRouting(cfg)); err != nil {
+	if err := routing.InstallNoNat(ctx, g, cfg.Network.KindBridgeCIDR, cfg.RoutedAddress(), localDNSRouting(cfg)); err != nil {
 		return fmt.Errorf("routing rules: %w", err)
 	}
 

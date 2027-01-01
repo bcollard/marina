@@ -132,7 +132,9 @@ internal/hostsudo/hostsudo.go        Run — sudo (or `sudo -n` when non-interac
 internal/fleet/fleet.go              Fleet manifest: types, Parse, Validate (names-only minimal form, dependsOn DAG, cycle detection)
 internal/fleet/plan.go               Resolve → Plan (num pre-assignment, defaults merge, existence marking), DeletionOrder
 internal/routing/macos.go            EnsureRoute, DeleteRoute, RouteExists, Lima0IP
-internal/routing/iptables.go         InstallNoNat (+ Rule 4: local-DNS raw exemption and VM link DNS), CheckNoNatRule, CheckDNSRule
+internal/routing/iptables.go         InstallNoNat (+ routed address on lo, Rule 4: local-DNS raw exemption and VM link DNS), CheckNoNatRule, CheckDNSRule, CheckRoutedAddress
+internal/config/routed.go            RoutedAddress / RoutedAddressFor (x.y.255.50), validateRoutedAddress (kind CIDR must be an IPv4 /16)
+internal/localnet/localnet.go        macOS Local Network Privacy: ResponsibleApp (parent walk to the first .app), Probe (EHOSTUNREACH < 500 ms = blocked), AllowedByPreference (nehelper log = the macOS "allowed but not applied" bug), OpenSettings
 
 internal/vm/guestagent.go            EnsureGuestAgent — downloads & caches lima-guestagent from GitHub releases
 internal/vm/disk.go                  EnsureImageDisk / ResizeImageDisk — the persistent Lima data disk for the container image store
@@ -155,6 +157,8 @@ internal/cli/version.go              `marina version`
 internal/cli/shell.go                `marina shell` — interactive SSH session, or non-interactive command runner (args → remote command, exit code propagated)
 internal/cli/copy.go                 `marina copy` — scp between host and VM (`vm:`/`<vmName>:` marks the guest side)
 internal/cli/sudoers.go              `marina sudoers` — emits/checks the NOPASSWD rules for the two /sbin/route commands
+internal/cli/localnetwork.go         `marina local-network` — names the responsible app, probes lima0, detects the off/on bug, opens Settings, waits
+internal/cli/doctor_localnet.go      doctor checks routed-address (fixable), local-network, kubeconfig-address
 internal/cli/disk.go                 `marina disk resize` — grows vm.disk + the Lima instance config (applied on next start)
                                      `marina disk resize-image` — grows the vm.imageDisk data disk in place (VM must be stopped)
 internal/cli/prune.go                `marina prune` — removes superseded guest agents, orphaned registry caches, (opt-in) Lima download cache
@@ -221,11 +225,11 @@ vm:
 
 network:
   kindBridgeCIDR: "172.30.0.0/16"   # Docker "kind" network subnet
-  disablePortMirroring: true         # default true: disable Lima TCP port mirroring; kubeconfigs use VM's lima0 IP directly
-                                     # Coexists with other Lima VMs (kind-on-lima, Rancher Desktop) that manage
-                                     # kind clusters — prevents API-server port conflicts on 127.0.0.1.
-                                     # Set false to force loopback (127.0.0.1) — e.g. host security software
-                                     # (CrowdStrike) blocking vzNAT IPs.
+  disablePortMirroring: true         # default true: disable Lima TCP port mirroring; kubeconfigs use the VM's
+                                     # routed address x.y.255.50 (v0.3.18+; lima0 IP before — see "macOS Local
+                                     # Network Privacy"). Coexists with other Lima VMs (kind-on-lima, Rancher
+                                     # Desktop) that manage kind clusters — no API-server port conflicts on 127.0.0.1.
+                                     # Set false to force loopback (127.0.0.1) — e.g. the host route can't be set up.
                                      # NOT VM-level: `marina up` offers a restart to apply; clusters keep
                                      # the mode they were created with (read at cluster create).
   dns:
@@ -364,17 +368,17 @@ Replacing `/usr/local/bin/marina` while the hostagent is running causes macOS `a
 ## Cluster creation flow (`marina cluster create <name>`)
 
 1. **Reserve name + num** (`reserveClusterNum`, `internal/cli/reserve.go`) — lock `~/.marina/locks/<vm>/cluster-<name>.lock`, then the lowest num 1–99 that no live `<name>-control-plane` publishes (port 70N → num=N) **and** whose `num-<N>.lock` is free; live nums are re-read once the lock is held. Locks are flock(2) (`internal/hostlock`), held until the create returns; the kernel drops them if marina dies, so nothing goes stale. This is what lets several `cluster create`/`fleet create` commands run at once.
-2. **Resolve API server address** — by default (`network.disablePortMirroring: true`) resolves the VM's live `lima0` IP via SSH (`routing.Lima0IP`) to embed in the cert SANs; with `disablePortMirroring: false` it uses `127.0.0.1`.
+2. **Resolve API server address** — by default (`network.disablePortMirroring: true`) the VM's routed address `x.y.255.50` (`config.RoutedAddressFor`), plus the live `lima0` IP (`routing.Lima0IP`) for the cert SANs; with `disablePortMirroring: false` it uses `127.0.0.1`.
 3. **Build kind cluster config** with:
    - API port `70<num>` on `0.0.0.0`
    - `serviceSubnet: 10.<num>.0.0/16`, `podSubnet: 10.1<num>.0.0/16`
-   - `kubeadmConfigPatches`: `topology.kubernetes.io/region` + `zone` labels; when `disablePortMirroring` (the default), also a `ClusterConfiguration` patch adding the lima0 IP to `apiServer.certSANs` (plus `127.0.0.1` for intra-VM kubectl calls)
+   - `kubeadmConfigPatches`: `topology.kubernetes.io/region` + `zone` labels; when `disablePortMirroring` (the default), also a `ClusterConfiguration` patch adding the routed address and the lima0 IP to `apiServer.certSANs` (plus `127.0.0.1` for intra-VM kubectl calls)
 4. **`kind create cluster`** with `--image kindest/node:<nodeVersion>`
 5. **Configure registry mirrors** — write `/etc/containerd/certs.d/<host>/hosts.toml` on every node (`configureRegistryMirrors` → `registry.RegistryHosts`). containerd 2.x (kind ≥ v0.30 node images) defaults `config_path = /etc/containerd/certs.d` and **rejects** the legacy `registry.mirrors` config.toml block ("`mirrors` cannot be set when `config_path` is provided"), which silently disables the CRI plugin and hangs `kubeadm init`. No containerd restart needed — certs.d is read per-pull.
 6. **Install MetalLB** (`kubectl apply -f …/metallb-native.yaml`); wait for readiness
 7. **Configure IPAddressPool**: `172.30.<num>.1–7` and `172.30.<num>.16–254`; L2Advertisement
 8. **Patch CoreDNS** ConfigMap with per-zone upstream resolvers from `customDnsResolvers`
-9. **Export kubeconfig** → `~/.kube/marina/<name>.kubeconfig`; server set to `https://<lima0IP>:700N` by default (`disablePortMirroring: true`) or `https://127.0.0.1:700N` (when `disablePortMirroring: false`)
+9. **Export kubeconfig** → `~/.kube/marina/<name>.kubeconfig`; server set to `https://<routed address>:700N` (e.g. `172.30.255.50`) by default (`disablePortMirroring: true`) or `https://127.0.0.1:700N` (when `disablePortMirroring: false`)
 
 ### kubeconfig naming
 
@@ -421,7 +425,8 @@ marina down --remove-route             Stop VM and remove macOS host route (requ
 marina destroy                         Delete all clusters, delete VM, remove route
 marina status                          Show VM state, host mounts, local DNS, clusters, route, iptables
   -o text|json|yaml                    Output format (json/yaml for tooling; `clusters.names` is always a list)
-marina doctor                          Diagnose common issues (VM, route, iptables, IP forwarding, the VM's internet access (`outbound`),
+marina doctor                          Diagnose common issues (VM, route, iptables, routed address, macOS Local Network Privacy
+                                       (`local-network`), kubeconfigs still on the VM IP, IP forwarding, the VM's internet access (`outbound`),
                                        Rosetta host+VM state, local DNS path, local DNS through the macOS resolver — catches MDM
                                        encrypted-DNS profiles)
   -o text|json|yaml                    Output format; each check has a stable `id`, `status`, `fixable`
@@ -446,6 +451,11 @@ marina prune                           Remove reclaimable caches (superseded gue
   --dry-run                            Report without removing
   --downloads                          Also clear Lima's shared image download cache (~/Library/Caches/lima/download)
   -y, --yes                            Skip the confirmation prompt (required when non-interactive)
+marina local-network                   Check whether macOS Local Network Privacy blocks programs from this terminal app reaching the
+                                       VM IP; names the app, the fix (on, or off+on when macOS shows it on but doesn't apply it),
+                                       opens System Settings › Privacy & Security, waits until it works
+  --no-open                            Do not open System Settings
+  --wait <dur>                         How long to wait for the connection (default 2m; 0 = don't wait)
 marina sudoers                         Print sudoers rules so `up` never prompts for the host route
   --check                              Inspect `sudo -l` output for both NOPASSWD route rules
 marina autostart install               Install + load the launchd agent (--print writes the plist to stdout)
@@ -561,6 +571,41 @@ pod DNS work; it survives a reboot; a second `up` is a no-op.
   address. Lima's boot script rewrites only its own line.
 - **`doctor --fix` for `outbound`** re-enables eth0 DNS at runtime with the eth0
   fallback route, for when lima0 stops working.
+
+## macOS Local Network Privacy and the routed address (v0.3.18)
+
+Root-caused 2027-01-01 on macOS 27.3 with Falcon 8.12 + Kandji: kubectl to the VM's `lima0` IP failing
+with `connect: no route to host` in ~2 ms while `curl`/`nc` worked was **macOS Local Network Privacy**
+([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)),
+not EDR. Unified log: `UserEventAgent: Got local network blocked notification: pid <terminal app>`,
+the flow through Apple's `NEGuardProxyProvider` (nesessionmanager), CFIL verdict PASS, then
+`tcp drop … reason: NECP`, error 65. Falcon/Kandji never appear in the flow.
+
+- **Scope.** Only addresses on directly attached networks (bridge100's 192.168.64.x, other LAN
+  hosts); the default gateway, routed destinations (the whole kind network: VIPs, DNS, the routed
+  address), loopback and the internet are never blocked. Terminal.app's children are exempt; iTerm2,
+  Ghostty, VS Code… are the "responsible code" for what they launch. Developer ID vs ad-hoc makes
+  no difference.
+- **macOS bug.** With iTerm.app switched ON in Settings and `nehelper` logging "Local network allowed
+  by preference for iTerm", the kernel kept dropping new binaries. Relaunching iTerm2 did not help;
+  **toggling it off and on did**, for existing and later-built binaries. No alert is ever shown for
+  CLI tools (a 30 s retrying binary got none). `localnet.AllowedByPreference` detects the state.
+- **The fix in marina: a routed address.** `x.y.255.50` (`config.RoutedAddress`) sits on the VM's
+  `lo` (no-NAT script, so boot + every Docker restart; `doctor --fix` re-applies). The Mac reaches
+  it via the existing host route → routed → not policed. Direct-mode kubeconfigs use it; certSANs
+  carry it, the lima0 IP and 127.0.0.1. Docker-published ports answer on it too (userland proxy on
+  0.0.0.0), and containers on the kind network reach it. It never changes, so the old "re-run
+  `kubeconfig merge` after a VM restart" caveat is gone. Verified: from Ghostty (denied), the lima0
+  IP is refused in 5 ms while `172.30.255.50:7001` and `:5030` connect; survives `systemctl restart
+  docker` and `marina down && up`.
+- **Trade-off.** The API servers now need the host route (as VIPs always did). No route (declined
+  sudo, a VPN claiming 172.16/12) → use `disablePortMirroring: false`. The kind CIDR must be an IPv4
+  /16 (validated always, not only with DNS).
+- Settings deep links (`…security?Privacy_LocalNetwork`, `com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork`)
+  open Privacy & Security, not the Local Network list, on macOS 27.3; Settings search does not find
+  it. The row is after Focus. MDM cannot grant it per app; admins can exempt subnets with
+  `AllowedEthernetLocalNetworkAddresses` / `AllowedWiFiLocalNetworkAddresses` in
+  `com.apple.network.local-network` (root + restart, macOS 15.5+; untested).
 
 ## Local DNS (`network.dns`)
 
@@ -1075,7 +1120,7 @@ Validated on the live VM on 2026-08-07, before the command existed:
 - **Mirror names must not be hostnames.** A mirror container joins the shared `kind` Docker network; a name like `quay.io` makes Docker's embedded DNS resolve `quay.io` to the container itself, so the pull-through proxy (whose `remoteurl` is `https://quay.io`) resolves upstream to itself → connection refused → `404 manifest unknown` → containerd silently falls back to slow, unauthenticated **direct** pulls (no cache, docker.io throttling). `config.Validate` now rejects mirror names containing `.` or `:`. Renaming a mirror also requires recreating its container (`docker rm -f` the old one, then `marina up`) since the old-named container keeps its port.
 - **The host filesystem is not shared by default.** Only `~/.marina/registry-cache` is, plus whatever `vm.mounts` lists. Because dockerd runs in the guest and resolves bind sources there, `docker run -v <unshared host path>:/x` does not fail — it creates the path in the guest and the container gets an empty directory. `marina up` refuses a `vm.mounts` location that doesn't exist, but it cannot catch a bind for a path nobody listed.
 - `marina down` does **not** remove the macOS host route by default (stale route is harmless; `marina up` refreshes it). Use `--remove-route` to remove it explicitly.
-- `network.disablePortMirroring` defaults to **true** — kubeconfigs use the VM's `lima0` IP, which is assigned dynamically by macOS and may change on VM restart; re-run `marina kubeconfig merge <name>` after a restart to refresh kubeconfigs. Host-based security software (e.g. CrowdStrike) may block TCP connections to vzNAT IPs — set `disablePortMirroring: false` (loopback/127.0.0.1 mode) in that case.
+- `network.disablePortMirroring` defaults to **true** — kubeconfigs use the VM's routed address (x.y.255.50), which never changes. Clusters created before v0.3.18 point at the `lima0` IP, which macOS may reassign on VM restart and which Local Network Privacy can block (`marina doctor` check `kubeconfig-address`; recreate them). It was documented until v0.3.17 that CrowdStrike may block vzNAT IPs: that was a guess, disproved 2027-01-01 (see "macOS Local Network Privacy").
 
 ---
 

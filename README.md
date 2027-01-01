@@ -264,10 +264,10 @@ network:
   # Defaults to true: Lima's TCP port mirroring is disabled, so marina coexists with
   # other Lima VMs (kind-on-lima, Rancher Desktop) that also manage kind clusters —
   # otherwise two VMs racing to mirror the same port (e.g. 7001) to 127.0.0.1 conflict.
-  # With disablePortMirroring: true, kubeconfigs use the VM's direct lima0 IP instead
-  # of 127.0.0.1. Set to false to force loopback (127.0.0.1) — e.g. host security
-  # software (CrowdStrike) blocking vzNAT IPs. On an existing VM, `marina up` offers
-  # a restart to apply a change; clusters keep the API address they were created with.
+  # With disablePortMirroring: true, kubeconfigs use the VM's routed address
+  # x.y.255.50 (172.30.255.50) instead of 127.0.0.1. Set to false to force loopback
+  # (127.0.0.1). On an existing VM, `marina up` offers a restart to apply a change;
+  # clusters keep the API address they were created with.
   # disablePortMirroring: true
 
   dns:                              # local DNS for LoadBalancer Services
@@ -343,7 +343,7 @@ hidden. Use `--lima-log-level trace|debug|info|warn|error|off` to surface them
 | `marina down --remove-route` | Stop the VM and remove the macOS host route (requires sudo) |
 | `marina destroy` | Stop + delete VM, delete all clusters, remove host route |
 | `marina status` | Show VM state, host mounts, clusters, route, and iptables rule presence (`-o text\|json\|yaml`) |
-| `marina doctor` | Diagnose common issues (VM, route, iptables, IP forwarding, the VM's internet access, Rosetta, local DNS through the macOS resolver); `--fix` applies what marina can repair, `-o text\|json\|yaml` |
+| `marina doctor` | Diagnose common issues (VM, route, iptables, the routed address, macOS Local Network Privacy, IP forwarding, the VM's internet access, Rosetta, local DNS through the macOS resolver); `--fix` applies what marina can repair, `-o text\|json\|yaml` |
 | `marina version` | Print the marina version |
 | `marina shell` | Open an interactive SSH session in the VM |
 | `marina shell <cmd> [args...]` | Run a command in the VM and exit with its exit code |
@@ -353,6 +353,7 @@ hidden. Use `--lima-log-level trace|debug|info|warn|error|off` to surface them
 | `marina disk resize-image <size>` | Grow the persistent image-cache disk (`vm.imageDisk`) in place, keeping the cached images |
 | `marina prune` | Remove reclaimable cached files (`--dry-run`, `--downloads`, `-y`) |
 | `marina sudoers` | Print a sudoers snippet so `marina up` never prompts for the host route (`--check`) |
+| `marina local-network` | Check whether macOS Local Network Privacy blocks programs from your terminal app reaching the VM IP, and walk through allowing it (`--no-open`, `--wait`) |
 | `marina autostart install\|uninstall\|status` | Manage a launchd agent that starts the VM at login |
 
 ### Running commands and copying files
@@ -728,15 +729,15 @@ marina supports two modes for kubeconfig API server addresses:
 
 **Default (direct IP mode — `network.disablePortMirroring: true`)**
 
-Lima's TCP port mirroring is disabled for the marina VM, so marina coexists cleanly with other Lima-based VMs (kind-on-lima, Rancher Desktop) that also manage kind clusters — otherwise two VMs racing to mirror the same port (e.g. `7001`) to `127.0.0.1` conflict. Kubeconfigs use the VM's direct `lima0` IP (e.g. `192.168.64.3:700N`), which is L2-reachable from the host via vzNAT. The API server cert automatically includes the lima0 IP as a SAN.
+Lima's TCP port mirroring is disabled for the marina VM, so marina coexists cleanly with other Lima-based VMs (kind-on-lima, Rancher Desktop) that also manage kind clusters — otherwise two VMs racing to mirror the same port (e.g. `7001`) to `127.0.0.1` conflict. Kubeconfigs use the VM's **routed address**, `x.y.255.50` in the kind network (`https://172.30.255.50:700N` by default). The VM owns it on its loopback interface, and the Mac reaches it through the host route to the kind network, like the LoadBalancer VIPs. It never changes, and every port Docker publishes in the VM answers on it too. The API server cert includes it, the VM's `lima0` IP and `127.0.0.1` as SANs.
 
-> Note: the lima0 IP is assigned dynamically by macOS and may change on VM restart. Run `marina kubeconfig merge <name>` after a restart to refresh the address in `~/.kube/config`.
+> **Why not the VM's `lima0` IP?** Clusters created before v0.3.18 used it. macOS Local Network Privacy blocks programs started from most apps (iTerm2, Ghostty, VS Code…, not Terminal.app) from reaching that directly attached network unless the app is allowed — `kubectl` fails at once with `connect: no route to host`. Routed addresses are not policed. The `lima0` IP could also change on VM restart. See [Local Network Privacy](#macos-local-network-privacy).
 
 **Loopback mode (`network.disablePortMirroring: false`)**
 
-Cluster API servers listen on `0.0.0.0:700N` inside the VM. Lima's hostagent forwards these ports to `127.0.0.1:700N` on the host, and exported kubeconfigs point at `https://127.0.0.1:700N` — a stable address that survives VM restarts. Use this when running only a single marina VM, or when host-based security software (e.g. endpoint agents like CrowdStrike) blocks direct vzNAT IP access.
+Cluster API servers listen on `0.0.0.0:700N` inside the VM. Lima's hostagent forwards these ports to `127.0.0.1:700N` on the host, and exported kubeconfigs point at `https://127.0.0.1:700N`. Use it when the host route to the kind network cannot be set up (a VPN that claims it, no sudo), at the cost of sharing `127.0.0.1` ports with other Lima-based tools.
 
-Changing it on an existing VM: `marina up` notices the difference and offers to restart the VM to apply it (non-interactive runs only warn). The setting is also read at `marina cluster create`, so a cluster keeps the API address it was created with — recreate it to switch modes. Going back to direct mode breaks clusters created in loopback mode: their certificates have no `lima0` SAN.
+Changing it on an existing VM: `marina up` notices the difference and offers to restart the VM to apply it (non-interactive runs only warn). The setting is also read at `marina cluster create`, so a cluster keeps the API address it was created with — recreate it to switch modes. Going back to direct mode breaks clusters created in loopback mode: their certificates have no routed-address SAN.
 
 ### Registry mirrors
 
@@ -769,16 +770,35 @@ network:
 
 With this setting (the default):
 - Lima does not forward any TCP port from the marina VM to `127.0.0.1`.
-- Cluster kubeconfigs use the VM's direct `lima0` IP (e.g. `https://192.168.64.3:7001`) — reachable from the host over vzNAT without any routing or VPN.
-- The API server cert automatically includes the `lima0` IP as a SAN, so TLS verification works out of the box.
+- Cluster kubeconfigs use the VM's routed address (e.g. `https://172.30.255.50:7001`), reached through the host route to the kind network.
+- The API server cert automatically includes that address as a SAN, so TLS verification works out of the box.
 - Every other Lima VM (Rancher Desktop, Colima, kind-on-lima) keeps forwarding its own ports to `127.0.0.1` completely unaffected.
 
-Set it to `false` if you need stable `127.0.0.1` kubeconfigs or your host security software
-blocks vzNAT IPs. On an existing VM, `marina up` offers a restart to apply the change; create
-clusters afterwards so their kubeconfigs use the new address.
+Set it to `false` if you need `127.0.0.1` kubeconfigs (e.g. the host route cannot be set up).
+On an existing VM, `marina up` offers a restart to apply the change; create clusters afterwards
+so their kubeconfigs use the new address.
 
-> The `lima0` IP is assigned dynamically by macOS and may change on VM restart.
-> Run `marina kubeconfig merge <name>` after a restart to refresh kubeconfigs.
+### macOS Local Network Privacy
+
+macOS (15 and later) blocks programs started from most apps — iTerm2, Ghostty, VS Code and
+others, but not Terminal.app — from connecting to devices on directly attached networks unless
+the app is allowed in **System Settings › Privacy & Security › Local Network**. The marina VM's
+own IP (`192.168.64.x`) is on such a network, so a blocked program fails within milliseconds
+with `connect: no route to host` while `curl` or `nc` may work. This is a macOS feature
+([Apple TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)),
+not endpoint security software.
+
+marina's API servers, LoadBalancer VIPs, local DNS and published Docker ports are all reached
+through routed addresses, which macOS does not police. It matters for clusters created before
+v0.3.18 and for anything you point at the VM IP yourself.
+
+```sh
+marina local-network   # names the app macOS holds responsible, tests, guides you, waits until it works
+marina doctor          # local-network check
+```
+
+A macOS bug can show the app as allowed while still blocking it; turning it **off and on
+again** in System Settings fixes that at once. `marina local-network` detects this case.
 
 See [docs/marina-vs-other-lima-based-tools.md](docs/marina-vs-other-lima-based-tools.md) for
 a detailed comparison with Rancher Desktop, Colima, and kind-on-lima, and
