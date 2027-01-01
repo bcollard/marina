@@ -278,6 +278,7 @@ network:
     domain: "demo.internal"         # names: <service>.<namespace>.<cluster>.<domain>
     nameTemplate: "{{.Name}}.{{.Namespace}}"   # automatic name, relative to <cluster>.<domain>
     aliasTemplate: "{{.Name}}-{{.Namespace}}"  # second name, one label: covered by the cluster wildcard ("" = off)
+    gatewayAPI: false                           # true: HTTPRoute hostnames get DNS names too (needs the Gateway API CRDs)
     ingress: false                  # true also publishes Ingress hosts (and a template name per Ingress)
     tls:
       enabled: true                 # local CA: trusted root + a *.<cluster>.<domain> wildcard per cluster

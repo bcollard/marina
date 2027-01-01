@@ -95,6 +95,12 @@ network:
     # New clusters; `marina dns attach <cluster>` for existing ones.
     ingress: false
 
+    # Also give DNS names to HTTPRoute hostnames, at their Gateway's address (ExternalDNS
+    # source gateway-httproute). Needs the Gateway API CRDs in the cluster when ExternalDNS
+    # is installed. Off by default, like ingress: the templates also name each HTTPRoute.
+    # New clusters; `marina dns attach <cluster>` for existing ones.
+    gatewayAPI: false
+
     # Local CA: a root in ~/.marina/pki/<domain>/ trusted by the Mac (sudo once),
     # limited to .<domain>; per cluster, the Secret default/marina-wildcard-tls for
     # *.<cluster>.<domain>, and a marina-ca ClusterIssuer when cert-manager is installed.

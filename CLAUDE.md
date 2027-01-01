@@ -248,6 +248,9 @@ network:
     domain: "demo.internal"          # names: <svc>.<ns>.<cluster>.<domain>; must not be a bare TLD or .local
     nameTemplate: "{{.Name}}.{{.Namespace}}"  # ExternalDNS --fqdn-template relative to <cluster>.<domain>; validated by rendering a sample
     aliasTemplate: "{{.Name}}-{{.Namespace}}" # v0.3.20: a second --fqdn-template, must render ONE label (wildcard-covered); "" = off
+    gatewayAPI: false                # v0.3.22: ExternalDNS --source=gateway-httproute (+ RBAC gateways/httproutes/namespaces).
+                                     # Added only if the cluster has the Gateway API CRDs at install (else a warning);
+                                     # `marina dns attach` after installing them. Templates also name each HTTPRoute.
     ingress: false                   # default false: true adds ExternalDNS --source=ingress (Ingress hosts + a template name per Ingress);
                                      # applied at cluster create / `marina dns attach`
     tls:
