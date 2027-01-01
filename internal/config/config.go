@@ -481,6 +481,9 @@ func Validate(cfg *Config) error {
 		errs = append(errs, fmt.Errorf("network.kindBridgeCIDR %q is not a valid CIDR: %w", cfg.Network.KindBridgeCIDR, err))
 	}
 
+	if err := validateRoutedAddress(cfg); err != nil {
+		errs = append(errs, err)
+	}
 	if cfg.DNSEnabled() {
 		errs = append(errs, validateDNS(cfg)...)
 	}

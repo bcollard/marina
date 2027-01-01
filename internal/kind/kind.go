@@ -26,8 +26,11 @@ import (
 //  2. Creates the cluster using the configured node image version.
 //  3. Installs MetalLB and configures an IP address pool.
 //  4. Exports the kubeconfig to ~/.kube/marina/<name>.kubeconfig on the host,
-//     with the API server address set to the VM's lima0 IP (direct mode, the
-//     default when useDirectIP is true) or 127.0.0.1 (loopback mode).
+//     with the API server address set to the VM's routed address x.y.255.50
+//     (direct mode, the default when useDirectIP is true) or 127.0.0.1
+//     (loopback mode). The routed address, not the lima0 IP: macOS Local Network
+//     Privacy blocks many apps' programs from reaching lima0's directly attached
+//     network, and the lima0 IP can change when the VM restarts.
 func CreateCluster(ctx context.Context, g *guest.Client, cl config.ClusterConfig, kindCfg config.KindConfig, regCfg config.RegistryConfig, caCerts map[string]string, kindCIDR string, useDirectIP bool) error {
 	// Apply locality defaults based on num.
 	if cl.Region == "" {
@@ -37,16 +40,21 @@ func CreateCluster(ctx context.Context, g *guest.Client, cl config.ClusterConfig
 		cl.Zone = fmt.Sprintf("europe-west%d-b", cl.Num)
 	}
 
-	// In direct IP mode, resolve lima0IP early — it must be embedded in the
-	// API server cert SANs (kubeadm ClusterConfiguration) before kind creates
-	// the cluster, and reused later when writing the kubeconfig.
+	// In direct mode the kubeconfig uses the routed address. The cert SANs also
+	// carry the lima0 IP (resolved now, before kind creates the cluster) so the
+	// API server still verifies if someone reaches it that way.
 	apiServerAddr := "127.0.0.1"
+	lima0IP := ""
 	if useDirectIP {
-		lima0IP, err := routing.Lima0IP(ctx, g)
+		routed := config.RoutedAddressFor(kindCIDR)
+		if routed == "" {
+			return fmt.Errorf("no routed address for kind network %q (needs an IPv4 /16)", kindCIDR)
+		}
+		ip, err := routing.Lima0IP(ctx, g)
 		if err != nil {
 			return fmt.Errorf("resolving VM IP: %w", err)
 		}
-		apiServerAddr = lima0IP
+		apiServerAddr, lima0IP = routed, ip
 	}
 
 	if kindCfg.NodeVersion != config.DefaultKindNodeVersion {
@@ -64,8 +72,8 @@ func CreateCluster(ctx context.Context, g *guest.Client, cl config.ClusterConfig
 	subnetPrefix := kindSubnetPrefix(kindCIDR)
 	apiPort := 7000 + cl.Num
 
-	// In direct IP mode, add the VM's lima0 IP to the API server cert SANs so
-	// that TLS verification succeeds when kubectl connects via the VM IP.
+	// In direct mode, add the routed address (what the kubeconfig uses), the
+	// lima0 IP and 127.0.0.1 (intra-VM kubectl) to the API server cert SANs.
 	certSANsPatch := ""
 	if useDirectIP {
 		certSANsPatch = fmt.Sprintf(`- |
@@ -73,8 +81,9 @@ func CreateCluster(ctx context.Context, g *guest.Client, cl config.ClusterConfig
   apiServer:
     certSANs:
     - %q
+    - %q
     - "127.0.0.1"
-`, apiServerAddr)
+`, apiServerAddr, lima0IP)
 	}
 
 	clusterConfig := fmt.Sprintf(`kind: Cluster
@@ -345,7 +354,7 @@ echo "MetalLB configured for cluster %s"
 }
 
 // exportKubeconfig fetches the kubeconfig from the VM, patches the server address
-// to apiServerAddr (127.0.0.1 in loopback mode, lima0 IP in direct mode), and
+// to apiServerAddr (127.0.0.1 in loopback mode, the routed address in direct mode), and
 // writes it to ~/.kube/marina/<name>.kubeconfig on the macOS host.
 func exportKubeconfig(ctx context.Context, g *guest.Client, clusterName string, apiPort int, apiServerAddr string) error {
 	slog.Info("Exporting kubeconfig to host", "cluster", clusterName, "apiPort", apiPort, "apiServerAddr", apiServerAddr)

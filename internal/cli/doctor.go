@@ -50,6 +50,9 @@ const (
 	checkIDDNS         = "dns"
 	checkIDDNSSystem   = "dns-system-resolver"
 	checkIDTLS         = "tls"
+	checkIDRoutedAddr  = "routed-address"
+	checkIDLocalNet    = "local-network"
+	checkIDKubeAddr    = "kubeconfig-address"
 )
 
 // doctorCheck is one diagnosis. Fixable marks the checks `--fix` can repair
@@ -212,6 +215,11 @@ func diagnose(ctx context.Context) (*doctorReport, *doctorEnv, error) {
 	// Rosetta on the host.
 	rep.Checks = append(rep.Checks, checkRosettaHost(cfg.VM.Rosetta))
 
+	// Kubeconfigs still pointing at the VM IP (clusters created before v0.3.18).
+	if c := checkKubeconfigAddresses(cfg); c != nil {
+		rep.Checks = append(rep.Checks, *c)
+	}
+
 	if !running {
 		return rep, env, nil
 	}
@@ -247,6 +255,12 @@ func diagnose(ctx context.Context) (*doctorReport, *doctorEnv, error) {
 			Fixable: true,
 		})
 	}
+
+	// The VM's routed address, which direct-mode kubeconfigs use.
+	rep.Checks = append(rep.Checks, checkRoutedAddress(ctx, g, cfg))
+
+	// macOS Local Network Privacy, for programs started from this app.
+	rep.Checks = append(rep.Checks, checkLocalNetwork(ctx, g))
 
 	// Guest IP forwarding.
 	fwd, err := g.Run(ctx, "cat /proc/sys/net/ipv4/ip_forward")
@@ -331,11 +345,11 @@ func applyDoctorFixes(ctx context.Context, rep *doctorReport, env *doctorEnv) {
 		switch c.ID {
 		case checkIDRoute:
 			err = fixRoute(ctx, env)
-		case checkIDIPTables:
+		case checkIDIPTables, checkIDRoutedAddr:
 			if env.guest == nil {
 				err = fmt.Errorf("VM is not running")
 			} else {
-				err = routing.InstallNoNat(ctx, env.guest, env.cfg.Network.KindBridgeCIDR, localDNSRouting(env.cfg))
+				err = routing.InstallNoNat(ctx, env.guest, env.cfg.Network.KindBridgeCIDR, env.cfg.RoutedAddress(), localDNSRouting(env.cfg))
 			}
 		case checkIDDNS:
 			if env.guest == nil {
@@ -716,7 +730,7 @@ func fixLocalDNS(ctx context.Context, env *doctorEnv) error {
 	if err := localdns.Ensure(ctx, env.guest, env.cfg); err != nil {
 		return err
 	}
-	if err := routing.InstallNoNat(ctx, env.guest, env.cfg.Network.KindBridgeCIDR, localDNSRouting(env.cfg)); err != nil {
+	if err := routing.InstallNoNat(ctx, env.guest, env.cfg.Network.KindBridgeCIDR, env.cfg.RoutedAddress(), localDNSRouting(env.cfg)); err != nil {
 		return err
 	}
 	return localdns.EnsureHostResolver(env.cfg, term.IsTerminal(int(os.Stdin.Fd())))

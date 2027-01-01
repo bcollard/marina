@@ -25,6 +25,16 @@ VM_NET=$(python3 -c "import ipaddress; print(ipaddress.ip_interface('${VM_IP}/24
 # Host gateway is first IP in that /24 (e.g. 192.168.105.1)
 HOST_GW=$(python3 -c "import ipaddress; print(list(ipaddress.ip_network('${VM_NET}').hosts())[0])")
 
+# Routed VM address (x.y.255.50, inside KIND_CIDR). The VM owns it on lo, so the
+# Mac reaches the API servers and every Docker-published port through the host
+# route to the kind network: routed traffic, which macOS Local Network Privacy
+# leaves alone (it blocks many apps' programs from reaching lima0's directly
+# attached network). Independent of the kind network, so it comes first.
+API_IP="{{ .RoutedIP }}"
+if [ -n "${API_IP}" ] && ! ip -4 -o addr show dev lo | grep -qw "${API_IP}/32"; then
+  ip addr add "${API_IP}/32" dev lo
+fi
+
 # Detect kind bridge interface (br-<id>) from "kind" docker network
 KIND_NET_ID=$(docker network inspect kind --format '{{.Id}}' 2>/dev/null | cut -c1-12 || true)
 if [ -z "${KIND_NET_ID}" ]; then
@@ -137,10 +147,10 @@ type LocalDNS struct {
 
 // InstallNoNat installs the no-NAT routing rules in the guest VM and
 // sets up systemd persistence. Idempotent.
-func InstallNoNat(ctx context.Context, g *guest.Client, kindCIDR string, dns LocalDNS) error {
-	slog.Info("Installing no-NAT routing rules in guest", "kindCIDR", kindCIDR)
+func InstallNoNat(ctx context.Context, g *guest.Client, kindCIDR, routedIP string, dns LocalDNS) error {
+	slog.Info("Installing no-NAT routing rules in guest", "kindCIDR", kindCIDR, "routedAddress", routedIP)
 
-	script := renderNoNatScript(kindCIDR, dns)
+	script := renderNoNatScript(kindCIDR, routedIP, dns)
 
 	installScript := fmt.Sprintf(`#!/bin/bash
 set -euo pipefail
@@ -179,12 +189,23 @@ systemctl enable --now lima-no-nat-kind.service
 }
 
 // renderNoNatScript fills the script's placeholders.
-func renderNoNatScript(kindCIDR string, dns LocalDNS) string {
+func renderNoNatScript(kindCIDR, routedIP string, dns LocalDNS) string {
 	return strings.NewReplacer(
 		`{{ .KindCIDR }}`, kindCIDR,
+		`{{ .RoutedIP }}`, routedIP,
 		`{{ .DNSIP }}`, dns.ServerIP,
 		`{{ .DNSDomain }}`, dns.Domain,
 	).Replace(noNatScript)
+}
+
+// CheckRoutedAddress reports whether the VM's loopback carries the routed
+// address. Without it, kubeconfigs that point at it get no answer.
+func CheckRoutedAddress(ctx context.Context, g *guest.Client, routedIP string) (bool, error) {
+	out, err := g.Run(ctx, fmt.Sprintf(`ip -4 -o addr show dev lo | grep -qw '%s/32' && echo yes || echo no`, routedIP))
+	if err != nil {
+		return false, fmt.Errorf("checking the routed address: %w", err)
+	}
+	return strings.TrimSpace(out) == "yes", nil
 }
 
 // CheckDNSRule reports whether the raw-table exemption for the DNS container is

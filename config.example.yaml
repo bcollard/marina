@@ -87,8 +87,10 @@ network:
   #   noProxy: ["*.corp.example"]
   #   inheritFromHost: true   # default; use macOS settings when http/https are unset
 
-  # Subnet for the Docker bridge network named "kind".
+  # Subnet for the Docker bridge network named "kind". Must be an IPv4 /16.
   # macOS routes this CIDR → VM's lima0 IP for pure L3 access (no SNAT).
+  # x.y.255.50 is the VM's routed address (kubeconfigs, published ports),
+  # x.y.255.52/.53 the local DNS containers.
   kindBridgeCIDR: "172.30.0.0/16"
 
   # Disable Lima's automatic TCP port mirroring from the VM to 127.0.0.1 on the host.
@@ -99,15 +101,15 @@ network:
   #
   # When true (default):
   #   - Lima TCP auto-mirroring is disabled for all ports in the marina VM.
-  #   - Kubeconfigs use the VM's direct lima0 IP (e.g. 192.168.64.3:700N) instead
-  #     of 127.0.0.1:700N. The lima0 IP is L2-reachable from the host via vzNAT.
-  #   - The API server cert includes the lima0 IP as a SAN (added automatically).
-  #   - Re-run 'marina kubeconfig merge <name>' after each VM restart to refresh the
-  #     address if the lima0 IP changes (vzNAT assigns IPs dynamically).
+  #   - Kubeconfigs use the VM's routed address x.y.255.50 (e.g. 172.30.255.50:700N)
+  #     instead of 127.0.0.1:700N. It is reached through the host route to the kind
+  #     network, never changes, and is not subject to macOS Local Network Privacy
+  #     (which blocks programs from iTerm2, Ghostty, VS Code… reaching the lima0 IP).
+  #   - The API server cert includes it, the lima0 IP and 127.0.0.1 as SANs.
   #
-  # Set to false to force loopback (127.0.0.1) addressing — e.g. if host-based
-  # security software (CrowdStrike) blocks TCP connections to vzNAT IPs, or if you
-  # run only a single marina VM and prefer stable 127.0.0.1 kubeconfigs.
+  # Set to false to force loopback (127.0.0.1) addressing — e.g. if the host route
+  # to the kind network cannot be set up (a VPN that claims it), or if you run only
+  # a single marina VM and prefer 127.0.0.1 kubeconfigs.
   #
   # On an existing VM, `marina up` offers a restart to apply a change. Clusters keep
   # the API address they were created with — recreate them to switch modes.

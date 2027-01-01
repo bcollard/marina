@@ -134,8 +134,12 @@ func (c *Config) DNSServerIP() string { return c.dnsIP(dnsServerSuffix) }
 // CoreDNS talk to it; it is deliberately not exempted for the Mac.
 func (c *Config) DNSEtcdIP() string { return c.dnsIP(dnsEtcdSuffix) }
 
-func (c *Config) dnsIP(suffix string) string {
-	ip, _, err := net.ParseCIDR(c.Network.KindBridgeCIDR)
+func (c *Config) dnsIP(suffix string) string { return kindNetIP(c.Network.KindBridgeCIDR, suffix) }
+
+// kindNetIP returns x.y.<suffix> for a kind network x.y.0.0/16, or "" when the
+// CIDR is not IPv4.
+func kindNetIP(kindCIDR, suffix string) string {
+	ip, _, err := net.ParseCIDR(kindCIDR)
 	if err != nil {
 		return ""
 	}
